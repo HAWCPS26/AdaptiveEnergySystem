@@ -10,7 +10,7 @@ import os
 
 from asyncua import Client, Server, ua
 
-from components import COMPONENTS
+import components
 
 TICKGEN_URL = os.environ.get(
     "TICKGEN_URL", "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen"
@@ -19,15 +19,6 @@ STATION_HOST = os.environ.get("GAS_STATION_HOST", "0.0.0.0")
 STATION_PORT = int(os.environ.get("GAS_STATION_PORT", "4841"))
 NAMESPACE_URI = "urn:AdaptiveEnergySystem"
 TICKS_TO_RUN = 96
-
-
-async def build_address_space(server: Server, ns: int) -> None:
-    """Add the station object with one sub-object per component."""
-    station = await server.nodes.objects.add_object(
-        ua.NodeId("GasPowerStation", ns), "GasPowerStation"
-    )
-    for component in COMPONENTS:
-        await component.build(station, ns)
 
 
 class TickHandler:
@@ -47,7 +38,7 @@ async def main() -> None:
         f"opc.tcp://{STATION_HOST}:{STATION_PORT}/AdaptiveEnergySystem/GasPowerStation"
     )
     ns = await server.register_namespace(NAMESPACE_URI)
-    await build_address_space(server, ns)
+    await components.build(server, ns)
 
     async with server:
         print(f"Gas power station listening on {STATION_HOST}:{STATION_PORT}")

@@ -3,3 +3,7 @@
 /pki-*
 pki/
 **/*.rs.bk
+
+# Python
+.venv/
+__pycache__/
