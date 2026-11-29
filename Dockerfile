@@ -4,7 +4,7 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY tickgen ./tickgen
 COPY example_subscriber ./example_subscriber
-COPY consumer ./consumer
+COPY load ./load
 RUN cargo build --release --workspace
 
 FROM debian:bookworm-slim
