@@ -93,15 +93,14 @@ async def subscribe() -> AsyncIterator[Tick]:
         numbers = _TickNumbers()
         subscription = await client.create_subscription(100, numbers)
         await subscription.subscribe_data_change([_node(client, ns, "CurrentTick")])
-        duration = timedelta(
-            minutes=await _node(client, ns, "SimulatedTickMinutes").read_value()
-        )
         await start(client, ns, numbers)
         print(f"Connected to {URL}")
 
-        # TickGen writes all its values in one step, so SimulationTime read
-        # here always belongs to the tick that triggered the notification.
+        # TickGen writes all its values in one step, so SimulationTime and
+        # SimulatedTickMinutes read here always belong to the tick that
+        # triggered the notification.
         while True:
             number = await numbers.queue.get()
             simulation_time = await _node(client, ns, "SimulationTime").read_value()
-            yield Tick(number, simulation_time, duration)
+            minutes = await _node(client, ns, "SimulatedTickMinutes").read_value()
+            yield Tick(number, simulation_time, timedelta(minutes=minutes))
