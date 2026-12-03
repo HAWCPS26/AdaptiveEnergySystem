@@ -1,5 +1,5 @@
 [workspace]
-members = ["tickgen", "example_subscriber", "load/dl"]
+members = ["example_subscriber", "load/dl"]
 resolver = "2"
 
 [workspace.package]
