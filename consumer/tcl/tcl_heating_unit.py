@@ -4,7 +4,7 @@ import asyncio
 from enum import IntEnum
 import logging
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Tuple
 
 from asyncua import ua
 from asyncua.common.methods import uamethod
@@ -26,25 +26,19 @@ class EMSMode(IntEnum):
 
 class TCLConfig(BaseModel):
     """Validated configuration parameters for the TCL heating unit and OPC UA server."""
-    # OPC UA server configuration parameters
+
+    device_name: str = Field(default="TCLHeatingUnit_01", min_length=1)               # OPC UA device browse name
     endpoint_url: str = Field(default="opc.tcp://0.0.0.0:4840/smartgrid/tcl/")      # OPC UA server bind endpoint
     namespace_uri: str = Field(default="http://smartgrid.org/opcua/tcl/")           # Custom OPC UA namespace URI
-
-    # Device identity and operational parameters
-    device_name: str = Field(default="TCLHeatingUnit_01", min_length=1)               # OPC UA device browse name
     nominal_power_kw: float = Field(default=2.0, gt=0.0)                            # Nominal heater power (kW)
     setpoint_temp_c: float = Field(default=21.0)                                    # Target room temperature (°C)
     deadband_c: float = Field(default=1.0, gt=0.0)                                  # Hysteresis deadband width (°C)
     safety_min_temp_c: float = Field(default=18.0)                                  # Hard lower safety limit (°C)
     safety_max_temp_c: float = Field(default=25.0)                                  # Hard upper safety limit (°C)
-
-    # Physical thermal model parameters for the simulated zone
     initial_temp_c: float = Field(default=20.0)                                     # Initial zone temperature (°C)
     ambient_temp_c: float = Field(default=5.0)                                      # External ambient temperature (°C)
     thermal_resistance_c_per_kw: float = Field(default=10.0, gt=0.0)                # Zone thermal resistance (°C/kW)
     thermal_capacitance_kwh_per_c: float = Field(default=1.5, gt=0.0)               # Zone thermal capacitance (kWh/°C)
-
-    # Simulation timing parameters for the OPC UA server loop
     sim_dt_seconds: float = Field(default=60.0, gt=0.0)                             # Simulated seconds per tick (s)
     tick_interval_seconds: float = Field(default=1.0, gt=0.0)                       # Real-time interval per tick (s)
     autonomous_tick: bool = Field(default=True)                                     # Enable internal loop if True
@@ -70,7 +64,13 @@ class TCLStateSnapshot(BaseModel):
 class ThermalZoneSimulator:
     """First-order lumped-capacitance (1R1C) thermal model for a heated room."""
 
-    def __init__(self, initial_temp_c: float, ambient_temp_c: float, thermal_resistance_c_per_kw: float, thermal_capacitance_kwh_per_c: float) -> None:
+    def __init__(
+        self,
+        initial_temp_c: float,
+        ambient_temp_c: float,
+        thermal_resistance_c_per_kw: float,
+        thermal_capacitance_kwh_per_c: float,
+    ) -> None:
         """
         Initialize the thermal zone model with physical parameters.
 
@@ -79,6 +79,39 @@ class ThermalZoneSimulator:
             ambient_temp_c: Constant outdoor ambient temperature in degrees Celsius
             thermal_resistance_c_per_kw: Envelope thermal resistance in °C/kW
             thermal_capacitance_kwh_per_c: Zone thermal capacitance in kWh/°C
+        Returns:
+            None
+        Raises:
+            ValueError: If any parameter has an invalid type or non-positive physical constant
+        """
+        self._zone_temp_c: float = 0.0                                        # Current indoor temperature (°C)
+        self._ambient_temp_c: float = 0.0                                     # Outdoor ambient temperature (°C)
+        self._r_th: float = 1.0                                               # Thermal resistance (°C/kW)
+        self._c_th: float = 1.0                                               # Thermal capacitance (kWh/°C)
+        self.reset(
+            initial_temp_c=initial_temp_c,
+            ambient_temp_c=ambient_temp_c,
+            thermal_resistance_c_per_kw=thermal_resistance_c_per_kw,
+            thermal_capacitance_kwh_per_c=thermal_capacitance_kwh_per_c,
+        )
+
+    # ------------------ Public Functions ------------------
+
+    def reset(
+        self,
+        initial_temp_c: float,
+        ambient_temp_c: float,
+        thermal_resistance_c_per_kw: float,
+        thermal_capacitance_kwh_per_c: float,
+    ) -> None:
+        """
+        Reset the thermal zone state and physical envelope parameters.
+
+        Params:
+            initial_temp_c: New starting zone air temperature in degrees Celsius
+            ambient_temp_c: New outdoor ambient temperature in degrees Celsius
+            thermal_resistance_c_per_kw: New envelope thermal resistance in °C/kW
+            thermal_capacitance_kwh_per_c: New zone thermal capacitance in kWh/°C
         Returns:
             None
         Raises:
@@ -96,12 +129,10 @@ class ThermalZoneSimulator:
             _log.error(f"Invalid thermal capacitance: {thermal_capacitance_kwh_per_c}")
             raise ValueError("thermal_capacitance_kwh_per_c must be strictly positive.")
 
-        self._zone_temp_c: float = float(initial_temp_c)                      # Current indoor temperature (°C)
-        self._ambient_temp_c: float = float(ambient_temp_c)                   # Outdoor ambient temperature (°C)
-        self._r_th: float = float(thermal_resistance_c_per_kw)                # Thermal resistance (°C/kW)
-        self._c_th: float = float(thermal_capacitance_kwh_per_c)              # Thermal capacitance (kWh/°C)
-
-    # ------------------ Public Functions ------------------
+        self._zone_temp_c = float(initial_temp_c)
+        self._ambient_temp_c = float(ambient_temp_c)
+        self._r_th = float(thermal_resistance_c_per_kw)
+        self._c_th = float(thermal_capacitance_kwh_per_c)
 
     def read_temperature_c(self) -> float:
         """
@@ -214,6 +245,68 @@ class TCLHeatingUnit:
             total_energy_kwh=self._total_energy_kwh,
         )
         return snapshot.model_copy(deep=True)
+
+    def reset_simulation(
+        self,
+        nominal_power_kw: float,
+        safety_min_temp_c: float,
+        safety_max_temp_c: float,
+        initial_temp_c: float,
+        ambient_temp_c: float,
+        thermal_resistance_c_per_kw: float,
+        thermal_capacitance_kwh_per_c: float,
+    ) -> bool:
+        """
+        Reset simulation state, safety limits, power rating, and thermal environment parameters.
+
+        Params:
+            nominal_power_kw: Nominal heater power rating in kW
+            safety_min_temp_c: Hard lower safety temperature limit in degrees Celsius
+            safety_max_temp_c: Hard upper safety temperature limit in degrees Celsius
+            initial_temp_c: Starting zone air temperature in degrees Celsius
+            ambient_temp_c: Outdoor ambient temperature in degrees Celsius
+            thermal_resistance_c_per_kw: Envelope thermal resistance in °C/kW
+            thermal_capacitance_kwh_per_c: Zone thermal capacitance in kWh/°C
+        Returns:
+            True if reset succeeded, False if validation failed
+        Raises:
+            None
+        """
+        if nominal_power_kw <= 0.0 or safety_min_temp_c >= safety_max_temp_c:
+            _log.warning("Rejected ResetSimulation: invalid power rating or safety temperature bounds.")
+            return False
+
+        try:
+            self._thermal_zone.reset(
+                initial_temp_c=initial_temp_c,
+                ambient_temp_c=ambient_temp_c,
+                thermal_resistance_c_per_kw=thermal_resistance_c_per_kw,
+                thermal_capacitance_kwh_per_c=thermal_capacitance_kwh_per_c,
+            )
+        except ValueError as exc:
+            _log.warning(f"Rejected ResetSimulation due to invalid thermal parameters: {exc}")
+            return False
+
+        self._config.nominal_power_kw = float(nominal_power_kw)
+        self._config.safety_min_temp_c = float(safety_min_temp_c)
+        self._config.safety_max_temp_c = float(safety_max_temp_c)
+
+        # Keep setpoint and deadband valid within updated safety bounds
+        safety_span: float = self._config.safety_max_temp_c - self._config.safety_min_temp_c
+        if not (self._config.safety_min_temp_c < self._setpoint_temp_c < self._config.safety_max_temp_c):
+            self._setpoint_temp_c = self._config.safety_min_temp_c + (safety_span / 2.0)
+        if self._deadband_c >= safety_span:
+            self._deadband_c = max(0.1, safety_span * 0.25)
+
+        # Reset control state and cumulative energy meters
+        self._heater_on = False
+        self._ems_mode = EMSMode.NORMAL
+        self._ems_timer_seconds = 0.0
+        self._current_power_kw = 0.0
+        self._energy_tick_kwh = 0.0
+        self._total_energy_kwh = 0.0
+        _log.info("Simulation reset with updated safety and thermal zone parameters.")
+        return True
 
     def set_ems_mode(self, mode: int, duration_seconds: int) -> bool:
         """
@@ -379,7 +472,7 @@ class TCLHeatingUnit:
 
 
 class TCLOpcUaServer:
-    """OPC UA server exposing the TCLHeatingUnit digital twin information model."""
+    """OPC UA server exposing the TCL digital twin and a separate SimulationControl node."""
 
     def __init__(self, config: TCLConfig, unit: TCLHeatingUnit) -> None:
         """
@@ -410,6 +503,22 @@ class TCLOpcUaServer:
 
     # ------------------ Public Functions ------------------
 
+    def update_sim_dt(self, new_sim_dt_seconds: float) -> None:
+        """
+        Update the automatic simulation step duration in seconds.
+
+        Params:
+            new_sim_dt_seconds: New simulated time step per tick in seconds
+        Returns:
+            None
+        Raises:
+            ValueError: If new_sim_dt_seconds is not strictly positive
+        """
+        if not isinstance(new_sim_dt_seconds, (int, float)) or isinstance(new_sim_dt_seconds, bool) or new_sim_dt_seconds <= 0.0:
+            _log.error(f"Invalid SimDtSeconds: {new_sim_dt_seconds}")
+            raise ValueError("SimDtSeconds must be strictly positive.")
+        self._config.sim_dt_seconds = float(new_sim_dt_seconds)
+
     async def start_and_run(self) -> None:
         """
         Configure the OPC UA address space, start the server, and execute the simulation loop.
@@ -437,7 +546,7 @@ class TCLOpcUaServer:
 
     async def _initialize_address_space(self) -> None:
         """
-        Build the custom OPC UA types, variables, and methods matching the TCL information model.
+        Build the TCL device information model and isolated SimulationControl object.
 
         Params:
             None
@@ -472,7 +581,7 @@ class TCLOpcUaServer:
             "ThermostaticallyControlledLoadConfigurationType",
         )
 
-        # Instantiate device object and mandatory Configuration child using NodeIds
+        # Instantiate strict TCL device object and mandatory Configuration child
         objects_node: Node = self._server.get_objects_node()
         device_obj: Node = await objects_node.add_object(
             self._ns_idx,
@@ -481,16 +590,20 @@ class TCLOpcUaServer:
         )
         await device_obj.add_object(self._ns_idx, "Configuration", cfg_obj_type.nodeid)
 
+        # Create isolated SimulationControl sibling node so TCL device schema stays pure
+        sim_ctrl_obj: Node = await objects_node.add_object(self._ns_idx, "SimulationControl")
+
         await self._create_device_variables(device_obj)
         await self._register_device_methods(device_obj)
+        await self._initialize_simulation_control_node(sim_ctrl_obj)
         await self._publish_state()
 
-    async def _create_device_variables(self, device_obj: Any) -> None:
+    async def _create_device_variables(self, device_obj: Node) -> None:
         """
-        Create Read-Only and Read-Write OPC UA variables on the device node.
+        Create Read-Only and Read-Write OPC UA variables defined in the TCL device model.
 
         Params:
-            device_obj: Parent OPC UA device ObjectNode
+            device_obj: Parent OPC UA device Node
         Returns:
             None
         Raises:
@@ -518,7 +631,11 @@ class TCLOpcUaServer:
             self._ns_idx, "SafetyMaxTemp", float(state.safety_max_temp_c), ua.VariantType.Double
         )
         self._nodes["EMSMode"] = await device_obj.add_variable(
-            self._ns_idx, "EMSMode", int(state.ems_mode), ua.VariantType.Int32
+            self._ns_idx,
+            "EMSMode",
+            int(state.ems_mode),
+            varianttype=ua.VariantType.Int32,
+            datatype=self._ems_enum_node_id,
         )
         self._nodes["EMSTimer"] = await device_obj.add_variable(
             self._ns_idx, "EMSTimer", float(state.ems_timer_seconds), ua.VariantType.Double
@@ -596,11 +713,57 @@ class TCLOpcUaServer:
             [ua.VariantType.Double, ua.VariantType.Double],
         )
 
+    async def _initialize_simulation_control_node(self, sim_ctrl_obj: Node) -> None:
+        """
+        Attach simulator-only step tuning and reset controls to SimulationControl.
+
+        Params:
+            sim_ctrl_obj: Separate SimulationControl ObjectNode
+        Returns:
+            None
+        Raises:
+            None
+        """
+        self._nodes["SimDtSeconds"] = await sim_ctrl_obj.add_variable(
+            self._ns_idx, "SimDtSeconds", float(self._config.sim_dt_seconds), ua.VariantType.Double
+        )
+        await self._nodes["SimDtSeconds"].set_writable()
+
+        @uamethod
+        def reset_simulation_rpc(
+            parent: Any,
+            nominal_power_kw: float,
+            safety_min_temp_c: float,
+            safety_max_temp_c: float,
+            initial_temp_c: float,
+            ambient_temp_c: float,
+            thermal_resistance_c_per_kw: float,
+            thermal_capacitance_kwh_per_c: float,
+        ) -> bool:
+            """Handle external OPC UA ResetSimulation method invocation."""
+            return self._unit.reset_simulation(
+                nominal_power_kw=float(nominal_power_kw),
+                safety_min_temp_c=float(safety_min_temp_c),
+                safety_max_temp_c=float(safety_max_temp_c),
+                initial_temp_c=float(initial_temp_c),
+                ambient_temp_c=float(ambient_temp_c),
+                thermal_resistance_c_per_kw=float(thermal_resistance_c_per_kw),
+                thermal_capacitance_kwh_per_c=float(thermal_capacitance_kwh_per_c),
+            )
+
+        await sim_ctrl_obj.add_method(
+            self._ns_idx,
+            "ResetSimulation",
+            reset_simulation_rpc,
+            [ua.VariantType.Double] * 7,
+            [ua.VariantType.Boolean],
+        )
+
     # ------ state synchronization ------
 
     async def _sync_rw_inputs(self) -> None:
         """
-        Read client-writable OPC UA nodes and apply validated changes to the heating unit.
+        Read client-writable OPC UA nodes and apply validated changes to the simulation.
 
         Params:
             None
@@ -635,6 +798,18 @@ class TCLOpcUaServer:
                     ua.Variant(float(state.deadband_c), ua.VariantType.Double)
                 )
 
+        # Synchronize SimDtSeconds writes on SimulationControl
+        raw_sim_dt = await self._nodes["SimDtSeconds"].read_value()
+        if raw_sim_dt != self._config.sim_dt_seconds:
+            try:
+                self.update_sim_dt(float(raw_sim_dt))
+                _log.info(f"Updated SimDtSeconds via OPC UA to {float(raw_sim_dt):.2f}s")
+            except ValueError as exc:
+                _log.warning(f"Reverting invalid SimDtSeconds '{raw_sim_dt}': {exc}")
+                await self._nodes["SimDtSeconds"].write_value(
+                    ua.Variant(float(self._config.sim_dt_seconds), ua.VariantType.Double)
+                )
+
     async def _publish_state(self) -> None:
         """
         Write the latest TCLStateSnapshot values to the OPC UA address space.
@@ -647,6 +822,9 @@ class TCLOpcUaServer:
             None
         """
         state: TCLStateSnapshot = self._unit.get_state()
+        await self._nodes["NominalPower"].write_value(
+            ua.Variant(float(state.nominal_power_kw), ua.VariantType.Double)
+        )
         await self._nodes["IsActive"].write_value(
             ua.Variant(bool(state.is_active), ua.VariantType.Boolean)
         )
@@ -655,6 +833,12 @@ class TCLOpcUaServer:
         )
         await self._nodes["CurrentTemp"].write_value(
             ua.Variant(float(state.current_temp_c), ua.VariantType.Double)
+        )
+        await self._nodes["SafetyMinTemp"].write_value(
+            ua.Variant(float(state.safety_min_temp_c), ua.VariantType.Double)
+        )
+        await self._nodes["SafetyMaxTemp"].write_value(
+            ua.Variant(float(state.safety_max_temp_c), ua.VariantType.Double)
         )
         await self._nodes["EMSMode"].write_value(
             ua.Variant(int(state.ems_mode), ua.VariantType.Int32)
@@ -673,6 +857,9 @@ class TCLOpcUaServer:
         )
         await self._nodes["Deadband"].write_value(
             ua.Variant(float(state.deadband_c), ua.VariantType.Double)
+        )
+        await self._nodes["SimDtSeconds"].write_value(
+            ua.Variant(float(self._config.sim_dt_seconds), ua.VariantType.Double)
         )
 
     def _execute_safe_step(self, dt_seconds: float) -> Tuple[float, float]:
@@ -742,6 +929,7 @@ async def main() -> None:
         level=logging.INFO,
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
+    logging.getLogger("asyncua").setLevel(logging.WARNING)
     config: TCLConfig = load_config_from_env()
     thermal_zone = ThermalZoneSimulator(
         initial_temp_c=config.initial_temp_c,
