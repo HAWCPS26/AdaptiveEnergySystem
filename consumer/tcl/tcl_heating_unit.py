@@ -1,12 +1,14 @@
 """OPC UA Digital Twin simulation for a Thermostatically Controlled Load (TCL) heating unit."""
 
 import asyncio
+from datetime import datetime
 from enum import IntEnum
 import logging
 import os
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from asyncua import ua
+from asyncua.client.client import Client
 from asyncua.common.methods import uamethod
 from asyncua.common.node import Node
 from asyncua.server.server import Server
@@ -14,6 +16,11 @@ from asyncua.ua.object_ids import ObjectIds
 from pydantic import BaseModel, Field
 
 _log = logging.getLogger(__name__)
+
+TICKGEN_NAMESPACE_URI: str = "urn:AdaptiveEnergySystem"
+TICKGEN_CURRENT_TICK_ID: str = "TickGenerator.CurrentTick"
+TICKGEN_SIM_MINUTES_ID: str = "TickGenerator.SimulatedTickMinutes"
+TICKGEN_SIM_TIME_ID: str = "TickGenerator.SimulationTime"
 
 
 class EMSMode(IntEnum):
@@ -24,12 +31,25 @@ class EMSMode(IntEnum):
     BOOST = 2    # Forced pre-heating (heater ON) during surplus generation
 
 
+class TickSourceMode(str):
+    """Supported simulation clock synchronization modes."""
+
+    TICKGEN = "tickgen"        # Subscribe to external TickGen OPC UA server
+    AUTONOMOUS = "autonomous"  # Advance using internal periodic timer
+    MANUAL = "manual"          # Advance only via external Step RPC calls
+
+
 class TCLConfig(BaseModel):
-    """Validated configuration parameters for the TCL heating unit and OPC UA server."""
+    """Validated configuration parameters for the TCL heating unit and OPC UA endpoints."""
 
     device_name: str = Field(default="TCLHeatingUnit_01", min_length=1)               # OPC UA device browse name
-    endpoint_url: str = Field(default="opc.tcp://0.0.0.0:4840/smartgrid/tcl/")      # OPC UA server bind endpoint
-    namespace_uri: str = Field(default="http://smartgrid.org/opcua/tcl/")           # Custom OPC UA namespace URI
+    endpoint_url: str = Field(default="opc.tcp://0.0.0.0:4840/smartgrid/tcl/")      # TCL OPC UA server endpoint
+    namespace_uri: str = Field(default="http://smartgrid.org/opcua/tcl/")           # TCL custom namespace URI
+    tick_source: str = Field(default="tickgen")                                     # Clock mode: tickgen|autonomous|manual
+    tickgen_endpoint_url: str = Field(
+        default="opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen"
+    )                                                                               # External TickGen OPC UA URL
+    tickgen_reconnect_seconds: float = Field(default=2.0, gt=0.0)                   # Retry delay for TickGen connection
     nominal_power_kw: float = Field(default=2.0, gt=0.0)                            # Nominal heater power (kW)
     setpoint_temp_c: float = Field(default=21.0)                                    # Target room temperature (°C)
     deadband_c: float = Field(default=1.0, gt=0.0)                                  # Hysteresis deadband width (°C)
@@ -39,9 +59,8 @@ class TCLConfig(BaseModel):
     ambient_temp_c: float = Field(default=5.0)                                      # External ambient temperature (°C)
     thermal_resistance_c_per_kw: float = Field(default=10.0, gt=0.0)                # Zone thermal resistance (°C/kW)
     thermal_capacitance_kwh_per_c: float = Field(default=1.5, gt=0.0)               # Zone thermal capacitance (kWh/°C)
-    sim_dt_seconds: float = Field(default=60.0, gt=0.0)                             # Simulated seconds per tick (s)
-    tick_interval_seconds: float = Field(default=1.0, gt=0.0)                       # Real-time interval per tick (s)
-    autonomous_tick: bool = Field(default=True)                                     # Enable internal loop if True
+    sim_dt_seconds: float = Field(default=900.0, gt=0.0)                            # Simulated seconds per tick (s)
+    tick_interval_seconds: float = Field(default=1.0, gt=0.0)                       # Autonomous loop interval (s)
 
 
 class TCLStateSnapshot(BaseModel):
@@ -471,8 +490,50 @@ class TCLHeatingUnit:
         return self._heater_on
 
 
+class _TickGenSubscriptionHandler:
+    """Asyncua subscription handler forwarding CurrentTick updates to an asyncio queue."""
+
+    def __init__(self, tick_queue: asyncio.Queue[int]) -> None:
+        """
+        Initialize the subscription handler with an outbound tick queue.
+
+        Params:
+            tick_queue: Asyncio queue receiving integer CurrentTick values
+        Returns:
+            None
+        Raises:
+            ValueError: If tick_queue is None
+        """
+        if tick_queue is None:
+            _log.error("_TickGenSubscriptionHandler requires a valid asyncio.Queue.")
+            raise ValueError("tick_queue must not be None.")
+        self._tick_queue: asyncio.Queue[int] = tick_queue  # Outbound queue of emitted ticks
+
+    # ------------------ Public Functions ------------------
+
+    def datachange_notification(self, node: Node, val: Any, data: Any) -> None:
+        """
+        Enqueue newly received CurrentTick values without blocking the asyncua event loop.
+
+        Params:
+            node: Monitored OPC UA Node
+            val: Updated value from TickGenerator.CurrentTick
+            data: OPC UA DataChangeNotification metadata
+        Returns:
+            None
+        Raises:
+            None
+        """
+        if val is None or isinstance(val, bool):
+            return
+        try:
+            self._tick_queue.put_nowait(int(val))
+        except (TypeError, ValueError) as exc:
+            _log.warning(f"Ignored non-integer CurrentTick notification '{val}': {exc}")
+
+
 class TCLOpcUaServer:
-    """OPC UA server exposing the TCL digital twin and a separate SimulationControl node."""
+    """OPC UA server exposing the TCL digital twin and synchronizing with TickGen."""
 
     def __init__(self, config: TCLConfig, unit: TCLHeatingUnit) -> None:
         """
@@ -500,12 +561,14 @@ class TCLOpcUaServer:
         self._ns_idx: int = 0                                                        # Registered OPC UA namespace index
         self._ems_enum_node_id: ua.NodeId = ua.NodeId(ua.Int32(ObjectIds.Int32))     # Custom EMSMode DataType NodeId
         self._nodes: Dict[str, Node] = {}                                            # Map of OPC UA variable nodes
+        self._last_processed_tick: Optional[int] = None                              # Last TickGen tick processed
+        self._last_simulation_time: str = ""                                         # ISO timestamp of latest tick
 
     # ------------------ Public Functions ------------------
 
     def update_sim_dt(self, new_sim_dt_seconds: float) -> None:
         """
-        Update the automatic simulation step duration in seconds.
+        Update the fallback simulation step duration in seconds.
 
         Params:
             new_sim_dt_seconds: New simulated time step per tick in seconds
@@ -521,7 +584,7 @@ class TCLOpcUaServer:
 
     async def start_and_run(self) -> None:
         """
-        Configure the OPC UA address space, start the server, and execute the simulation loop.
+        Configure the OPC UA address space, start the server, and run clock synchronization.
 
         Params:
             None
@@ -532,15 +595,165 @@ class TCLOpcUaServer:
         """
         await self._initialize_address_space()
         async with self._server:
-            _log.info(f"OPC UA TCL server listening at {self._config.endpoint_url}")
-            while True:
-                await self._sync_rw_inputs()
-                if self._config.autonomous_tick:
-                    self._execute_safe_step(self._config.sim_dt_seconds)
-                await self._publish_state()
-                await asyncio.sleep(self._config.tick_interval_seconds)
+            _log.info(
+                f"OPC UA TCL server listening at {self._config.endpoint_url} "
+                f"(tick_source={self._config.tick_source})"
+            )
+            rw_sync_task: asyncio.Task[None] = asyncio.create_task(self._rw_sync_loop())
+            try:
+                if self._config.tick_source == TickSourceMode.TICKGEN:
+                    await self._run_tickgen_subscription_loop()
+                elif self._config.tick_source == TickSourceMode.AUTONOMOUS:
+                    await self._run_autonomous_loop()
+                else:
+                    await asyncio.Event().wait()
+            finally:
+                rw_sync_task.cancel()
 
     # ------------------ Helper Functions ------------------
+
+    # ------ clock synchronization loops ------
+
+    async def _rw_sync_loop(self) -> None:
+        """
+        Continuously poll writable OPC UA nodes so client updates apply immediately.
+
+        Params:
+            None
+        Returns:
+            None
+        Raises:
+            None
+        """
+        while True:
+            await self._sync_rw_inputs()
+            await asyncio.sleep(0.25)
+
+    async def _run_autonomous_loop(self) -> None:
+        """
+        Advance the simulation on an internal wall-clock timer when TickGen is disabled.
+
+        Params:
+            None
+        Returns:
+            None
+        Raises:
+            None
+        """
+        while True:
+            await self._sync_rw_inputs()
+            self._execute_safe_step(self._config.sim_dt_seconds)
+            await self._publish_state()
+            await asyncio.sleep(self._config.tick_interval_seconds)
+
+    async def _run_tickgen_subscription_loop(self) -> None:
+        """
+        Connect to the TickGen OPC UA server and step the TCL device on each new tick.
+
+        Params:
+            None
+        Returns:
+            None
+        Raises:
+            None
+        """
+        while True:
+            try:
+                await self._subscribe_and_consume_ticks()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                _log.warning(
+                    f"TickGen connection lost or unavailable ({exc}); "
+                    f"retrying in {self._config.tickgen_reconnect_seconds:.1f}s..."
+                )
+                await asyncio.sleep(self._config.tickgen_reconnect_seconds)
+
+    async def _subscribe_and_consume_ticks(self) -> None:
+        """
+        Establish an OPC UA subscription on TickGenerator.CurrentTick and process ticks.
+
+        Params:
+            None
+        Returns:
+            None
+        Raises:
+            Exception: Propagates connection or subscription errors to the retry supervisor
+        """
+        tick_queue: asyncio.Queue[int] = asyncio.Queue()
+        handler = _TickGenSubscriptionHandler(tick_queue)
+
+        async with Client(url=self._config.tickgen_endpoint_url, timeout=5.0) as client:
+            ns_idx: int = await client.get_namespace_index(TICKGEN_NAMESPACE_URI)
+            tick_node: Node = client.get_node(ua.NodeId(TICKGEN_CURRENT_TICK_ID, ns_idx))
+            sim_minutes_node: Node = client.get_node(ua.NodeId(TICKGEN_SIM_MINUTES_ID, ns_idx))
+            sim_time_node: Node = client.get_node(ua.NodeId(TICKGEN_SIM_TIME_ID, ns_idx))
+
+            # Read simulated tick duration from TickGen (default 15 minutes -> 900 seconds)
+            raw_minutes = await sim_minutes_node.read_value()
+            dt_seconds: float = float(raw_minutes) * 60.0 if raw_minutes else self._config.sim_dt_seconds
+            self._config.sim_dt_seconds = dt_seconds
+
+            # Reset local baseline on each fresh subscription so initial value is treated as state snapshot
+            self._last_processed_tick = None
+            subscription = await client.create_subscription(period=50.0, handler=handler)
+            await subscription.subscribe_data_change(tick_node)
+            _log.info(
+                f"Subscribed to TickGen at {self._config.tickgen_endpoint_url} "
+                f"(SimulatedTickMinutes={raw_minutes}, dt={dt_seconds:.1f}s)"
+            )
+
+            while True:
+                emitted_tick: int = await tick_queue.get()
+                await self._handle_tick_notification(emitted_tick, dt_seconds, sim_time_node)
+
+    async def _handle_tick_notification(
+        self,
+        emitted_tick: int,
+        dt_seconds: float,
+        sim_time_node: Node,
+    ) -> None:
+        """
+        Evaluate an incoming CurrentTick value and execute one simulation step if newly emitted.
+
+        Params:
+            emitted_tick: Received uint64 tick counter from TickGen
+            dt_seconds: Simulated step duration in seconds
+            sim_time_node: OPC UA node for TickGenerator.SimulationTime
+        Returns:
+            None
+        Raises:
+            None
+        """
+        # Handle TickGen Reset(StartTime) where CurrentTick returns to 0
+        if emitted_tick == 0:
+            self._last_processed_tick = 0
+            _log.info("TickGen reset detected (CurrentTick=0); awaiting tick 1.")
+            return
+
+        # Ignore initial monitored-item state snapshot upon subscription startup
+        if self._last_processed_tick is None:
+            self._last_processed_tick = emitted_tick
+            _log.info(f"Synchronized initial TickGen baseline at CurrentTick={emitted_tick}.")
+            return
+
+        # Ignore duplicate notifications for an already-processed tick
+        if emitted_tick <= self._last_processed_tick:
+            return
+
+        self._last_processed_tick = emitted_tick
+        try:
+            sim_time_val = await sim_time_node.read_value()
+            if isinstance(sim_time_val, datetime):
+                self._last_simulation_time = sim_time_val.isoformat()
+            elif sim_time_val is not None:
+                self._last_simulation_time = str(sim_time_val)
+        except Exception as exc:
+            _log.warning(f"Could not read TickGenerator.SimulationTime for tick {emitted_tick}: {exc}")
+
+        await self._sync_rw_inputs()
+        self._execute_safe_step(dt_seconds, tick_number=emitted_tick)
+        await self._publish_state()
 
     # ------ address space builders ------
 
@@ -676,7 +889,7 @@ class TCLOpcUaServer:
 
         @uamethod
         def step_rpc(parent: Any, dt_seconds: float) -> Tuple[float, float]:
-            """Handle external OPC UA Step method invocation from a grid tick generator."""
+            """Handle external OPC UA Step method invocation."""
             return self._execute_safe_step(float(dt_seconds))
 
         # Define explicit OPC UA Argument metadata matching the information model
@@ -715,7 +928,7 @@ class TCLOpcUaServer:
 
     async def _initialize_simulation_control_node(self, sim_ctrl_obj: Node) -> None:
         """
-        Attach simulator-only step tuning and reset controls to SimulationControl.
+        Attach simulator-only tuning, reset, and TickGen status nodes to SimulationControl.
 
         Params:
             sim_ctrl_obj: Separate SimulationControl ObjectNode
@@ -728,6 +941,13 @@ class TCLOpcUaServer:
             self._ns_idx, "SimDtSeconds", float(self._config.sim_dt_seconds), ua.VariantType.Double
         )
         await self._nodes["SimDtSeconds"].set_writable()
+
+        self._nodes["LastProcessedTick"] = await sim_ctrl_obj.add_variable(
+            self._ns_idx, "LastProcessedTick", 0, ua.VariantType.UInt64
+        )
+        self._nodes["LastSimulationTime"] = await sim_ctrl_obj.add_variable(
+            self._ns_idx, "LastSimulationTime", "", ua.VariantType.String
+        )
 
         @uamethod
         def reset_simulation_rpc(
@@ -812,7 +1032,7 @@ class TCLOpcUaServer:
 
     async def _publish_state(self) -> None:
         """
-        Write the latest TCLStateSnapshot values to the OPC UA address space.
+        Write the latest TCLStateSnapshot and TickGen sync state to the OPC UA address space.
 
         Params:
             None
@@ -861,13 +1081,20 @@ class TCLOpcUaServer:
         await self._nodes["SimDtSeconds"].write_value(
             ua.Variant(float(self._config.sim_dt_seconds), ua.VariantType.Double)
         )
+        await self._nodes["LastProcessedTick"].write_value(
+            ua.Variant(int(self._last_processed_tick or 0), ua.VariantType.UInt64)
+        )
+        await self._nodes["LastSimulationTime"].write_value(
+            ua.Variant(self._last_simulation_time, ua.VariantType.String)
+        )
 
-    def _execute_safe_step(self, dt_seconds: float) -> Tuple[float, float]:
+    def _execute_safe_step(self, dt_seconds: float, tick_number: Optional[int] = None) -> Tuple[float, float]:
         """
         Execute a simulation tick while catching non-critical step validation errors.
 
         Params:
             dt_seconds: Simulation step duration in seconds
+            tick_number: Optional TickGen tick index for structured logging
         Returns:
             Tuple of (current_power_kw, energy_tick_kwh), or (0.0, 0.0) on invalid step
         Raises:
@@ -876,9 +1103,11 @@ class TCLOpcUaServer:
         try:
             power_kw, energy_kwh = self._unit.step(dt_seconds)
             state: TCLStateSnapshot = self._unit.get_state()
+            tick_prefix: str = f"Tick #{tick_number} | " if tick_number is not None else ""
             _log.info(
-                f"Tick dt={dt_seconds:.1f}s | T={state.current_temp_c:.2f}°C | "
-                f"On={state.is_active} | P={power_kw:.2f}kW | Mode={state.ems_mode.name}"
+                f"{tick_prefix}dt={dt_seconds:.1f}s | T={state.current_temp_c:.2f}°C | "
+                f"On={state.is_active} | P={power_kw:.2f}kW | E_tick={energy_kwh:.4f}kWh | "
+                f"Mode={state.ems_mode.name}"
             )
             return power_kw, energy_kwh
         except ValueError as exc:
@@ -897,9 +1126,20 @@ def load_config_from_env() -> TCLConfig:
     Raises:
         ValueError: If environment variables contain invalid configuration values
     """
+    tick_source_raw: str = os.getenv("TICK_SOURCE", TickSourceMode.TICKGEN).strip().lower()
+    if tick_source_raw not in {TickSourceMode.TICKGEN, TickSourceMode.AUTONOMOUS, TickSourceMode.MANUAL}:
+        _log.error(f"Invalid TICK_SOURCE '{tick_source_raw}'.")
+        raise ValueError("TICK_SOURCE must be 'tickgen', 'autonomous', or 'manual'.")
+
     raw_env: Dict[str, Any] = {
         "device_name": os.getenv("DEVICE_NAME", "TCLHeatingUnit_01"),
         "endpoint_url": os.getenv("OPCUA_ENDPOINT", "opc.tcp://0.0.0.0:4840/smartgrid/tcl/"),
+        "tick_source": tick_source_raw,
+        "tickgen_endpoint_url": os.getenv(
+            "TICKGEN_ENDPOINT",
+            "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen",
+        ),
+        "tickgen_reconnect_seconds": float(os.getenv("TICKGEN_RECONNECT_SECONDS", "2.0")),
         "nominal_power_kw": float(os.getenv("NOMINAL_POWER_KW", "2.0")),
         "setpoint_temp_c": float(os.getenv("SETPOINT_TEMP_C", "21.0")),
         "deadband_c": float(os.getenv("DEADBAND_C", "1.0")),
@@ -907,9 +1147,8 @@ def load_config_from_env() -> TCLConfig:
         "safety_max_temp_c": float(os.getenv("SAFETY_MAX_TEMP_C", "25.0")),
         "initial_temp_c": float(os.getenv("INITIAL_TEMP_C", "20.0")),
         "ambient_temp_c": float(os.getenv("AMBIENT_TEMP_C", "5.0")),
-        "sim_dt_seconds": float(os.getenv("SIM_DT_SECONDS", "60.0")),
+        "sim_dt_seconds": float(os.getenv("SIM_DT_SECONDS", "900.0")),
         "tick_interval_seconds": float(os.getenv("TICK_INTERVAL_SECONDS", "1.0")),
-        "autonomous_tick": os.getenv("AUTONOMOUS_TICK", "true").strip().lower() in {"1", "true", "yes"},
     }
     return TCLConfig(**raw_env)
 
