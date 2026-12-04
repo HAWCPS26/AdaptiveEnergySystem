@@ -685,9 +685,10 @@ class TCLOpcUaServer:
 
         async with Client(url=self._config.tickgen_endpoint_url, timeout=5.0) as client:
             ns_idx: int = await client.get_namespace_index(TICKGEN_NAMESPACE_URI)
-            tick_node: Node = client.get_node(ua.NodeId(TICKGEN_CURRENT_TICK_ID, ns_idx))
-            sim_minutes_node: Node = client.get_node(ua.NodeId(TICKGEN_SIM_MINUTES_ID, ns_idx))
-            sim_time_node: Node = client.get_node(ua.NodeId(TICKGEN_SIM_TIME_ID, ns_idx))
+            ua_ns_idx: ua.Int16 = ua.Int16(ns_idx)
+            tick_node: Node = client.get_node(ua.NodeId(ua.String(TICKGEN_CURRENT_TICK_ID), ua_ns_idx))
+            sim_minutes_node: Node = client.get_node(ua.NodeId(ua.String(TICKGEN_SIM_MINUTES_ID), ua_ns_idx))
+            sim_time_node: Node = client.get_node(ua.NodeId(ua.String(TICKGEN_SIM_TIME_ID), ua_ns_idx))
 
             # Read simulated tick duration from TickGen (default 15 minutes -> 900 seconds)
             raw_minutes = await sim_minutes_node.read_value()
