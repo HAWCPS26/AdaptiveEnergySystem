@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use chrono::{Duration as ChronoDuration, Utc};
 use deferrable_load::{DeferrableLoadServer, LoadConfig, NAMESPACE_URI};
@@ -10,37 +10,39 @@ use opcua::{
         StatusCode, TimestampsToReturn, UserTokenPolicy, Variant,
     },
 };
-use tickgen::{ServerConfig, TickGenServer};
 use tokio::net::TcpListener;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn external_controller_can_drive_the_washing_machine(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let tick_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let tick_address = tick_listener.local_addr()?;
+    let tick_address = {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        listener.local_addr()?
+    };
     let load_listener = TcpListener::bind("127.0.0.1:0").await?;
     let load_address = load_listener.local_addr()?;
 
     let tick_url = format!("opc.tcp://{tick_address}/AdaptiveEnergySystem/TickGen");
     let load_url = format!("opc.tcp://{load_address}/AdaptiveEnergySystem/DeferrableLoad");
 
-    let tick_pki = tempdir::TempDir::new("wash-tick-pki")?;
     let load_pki = tempdir::TempDir::new("wash-load-pki")?;
     let client_pki = tempdir::TempDir::new("wash-client-pki")?;
     let load_client_pki = tempdir::TempDir::new("wash-load-client-pki")?;
     let tick_client_pki = tempdir::TempDir::new("wash-tick-client-pki")?;
 
-    let tick_config = ServerConfig {
-        host: "127.0.0.1".to_owned(),
-        port: tick_address.port(),
-        discovery_url: Some(tick_url.clone()),
-        pki_dir: tick_pki.path().to_owned(),
-        tick_interval: Duration::from_millis(250),
-        ..Default::default()
-    };
-    let tick_server = TickGenServer::new(tick_config)?;
-    let tick_handle = tick_server.handle();
-    let tick_task = tokio::spawn(tick_server.run_with_listener(tick_listener));
+    let workspace_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut tick_process = tokio::process::Command::new("uv")
+        .current_dir(&workspace_dir)
+        .args(["run", "--locked", "--no-project"])
+        .arg(workspace_dir.join("tickgen/main.py"))
+        .env("TICKGEN_HOST", "127.0.0.1")
+        .env("TICKGEN_PORT", tick_address.port().to_string())
+        .env("TICKGEN_DISCOVERY_URL", &tick_url)
+        .env("TICKGEN_TICK_INTERVAL_SECONDS", "0.25")
+        .env("TICKGEN_START_TICKS", "0")
+        .env("TICKGEN_LOG_LEVEL", "WARNING")
+        .kill_on_drop(true)
+        .spawn()?;
 
     let load_config = LoadConfig {
         host: "127.0.0.1".to_owned(),
@@ -229,8 +231,7 @@ async fn external_controller_can_drive_the_washing_machine(
     tick_event_task.await?;
     load_handle.cancel();
     load_task.await??;
-    tick_handle.cancel();
-    tick_task.await??;
+    tick_process.kill().await?;
     Ok(())
 }
 

@@ -5,5 +5,10 @@ pki/
 **/*.rs.bk
 
 # Python
-.venv/
 __pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
