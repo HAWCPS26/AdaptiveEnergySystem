@@ -15,4 +15,3 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 tempdir = "0.3"
-tickgen = { path = "../../tickgen" }
