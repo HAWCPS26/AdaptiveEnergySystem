@@ -8,7 +8,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .constants import DEFAULT_ENDPOINT_PATH, UINT64_MAX
+from .constants import (
+    DEFAULT_ENDPOINT_PATH,
+    DEFAULT_SIMULATED_TICK_SECONDS,
+    UINT64_MAX,
+)
 from .time_utils import as_utc
 
 
@@ -24,6 +28,7 @@ class ServerConfig:
     discovery_url: str | None = None
     pki_dir: Path = Path("./pki")
     tick_interval: float = 10.0
+    simulated_tick_seconds: float = DEFAULT_SIMULATED_TICK_SECONDS
     start_time: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     start_ticks: int = 0
     start_delay: float = 0.0
@@ -49,6 +54,14 @@ class ServerConfig:
         config.tick_interval = _duration_from_seconds(
             _parse_float_env("TICKGEN_TICK_INTERVAL_SECONDS", config.tick_interval),
             "Tick interval",
+            allow_zero=False,
+        )
+        config.simulated_tick_seconds = _duration_from_seconds(
+            _parse_float_env(
+                "TICKGEN_SIMULATED_TICK_SECONDS",
+                config.simulated_tick_seconds,
+            ),
+            "Simulated tick duration",
             allow_zero=False,
         )
         config.start_delay = _duration_from_seconds(

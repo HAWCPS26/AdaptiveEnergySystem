@@ -8,13 +8,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
 
-from .constants import SIMULATED_TICK_MINUTES, UINT64_MAX
+from .constants import DEFAULT_SIMULATED_TICK_SECONDS, UINT64_MAX
 from .time_utils import as_utc
 
 
 class StateErrorKind(Enum):
     INVALID_TICK_COUNT = auto()
     INVALID_TICK_INTERVAL = auto()
+    INVALID_SIMULATED_TICK_SECONDS = auto()
     ALREADY_RUNNING = auto()
     NOT_RUNNING = auto()
     NO_ACTIVE_RUN = auto()
@@ -40,19 +41,22 @@ class TickSnapshot:
     remaining_ticks: int
     start_time: datetime
     tick_interval: float
+    simulated_tick_seconds: float
     time_since_last_tick: float | None
 
 
 class TickState:
     """Simulation state whose time-based advancement is driven by the server."""
 
-    def __init__(self, start_time: datetime, tick_interval: float) -> None:
+    def __init__(self, start_time: datetime, tick_interval: float, simulated_tick_seconds: float = DEFAULT_SIMULATED_TICK_SECONDS) -> None:
         self._validate_interval(tick_interval)
+        self._validate_simulated_tick_seconds(simulated_tick_seconds)
         self.tick = 0
         self.start_time = as_utc(start_time)
         self.running = False
         self.remaining_ticks = 0
         self.tick_interval = tick_interval
+        self.simulated_tick_seconds = simulated_tick_seconds
         self.tick_in_progress = False
         self.last_tick_wall_time: float | None = None
 
@@ -71,6 +75,7 @@ class TickState:
             remaining_ticks=self.remaining_ticks,
             start_time=self.start_time,
             tick_interval=self.tick_interval,
+            simulated_tick_seconds=self.simulated_tick_seconds,
             time_since_last_tick=elapsed,
         )
 
@@ -160,9 +165,9 @@ class TickState:
         return 0.0 if elapsed is None else elapsed * 1_000.0
 
     def _simulation_time(self) -> datetime:
-        minutes = max(0, self.tick - 1) * SIMULATED_TICK_MINUTES
+        seconds = max(0, self.tick - 1) * self.simulated_tick_seconds
         try:
-            return self.start_time + timedelta(minutes=minutes)
+            return self.start_time + timedelta(seconds=seconds)
         except OverflowError:
             return datetime.max.replace(tzinfo=timezone.utc)
 
@@ -172,4 +177,12 @@ class TickState:
             raise StateError(
                 StateErrorKind.INVALID_TICK_INTERVAL,
                 "the tick interval must be finite and greater than zero",
+            )
+
+    @staticmethod
+    def _validate_simulated_tick_seconds(seconds: float) -> None:
+        if not math.isfinite(seconds) or seconds <= 0.0:
+            raise StateError(
+                StateErrorKind.INVALID_SIMULATED_TICK_SECONDS,
+                "the simulated tick duration must be finite and greater than zero",
             )

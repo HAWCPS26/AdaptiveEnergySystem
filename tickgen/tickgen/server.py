@@ -29,7 +29,7 @@ class TickGenServer:
 
     def __init__(self, config: ServerConfig) -> None:
         self.config = config
-        self.state = TickState(config.start_time, config.tick_interval)
+        self.state = TickState(config.start_time, config.tick_interval, config.simulated_tick_seconds)
         self.server = Server()
         self.ns = 0
         self.object_id = ua.NodeId()
@@ -128,6 +128,7 @@ class TickGenServer:
 
     async def _add_variables(self, parent: Node) -> None:
         snapshot = self.state.snapshot()
+        simulated_minutes = int(snapshot.simulated_tick_seconds // 60)
         variable_specs = (
             (
                 "CurrentTick",
@@ -185,6 +186,20 @@ class TickGenServer:
                 ua.VariantType.UInt32,
                 ua.ObjectIds.UInt32,
                 "Simulated duration of one complete tick",
+            ),
+            (
+                "SimulatedTickMinutes",
+                simulated_minutes,
+                ua.VariantType.UInt32,
+                ua.ObjectIds.UInt32,
+                "Simulated duration of one complete tick",
+            ),
+            (
+                "SimulatedTickSeconds",
+                snapshot.simulated_tick_seconds,
+                ua.VariantType.Double,
+                ua.ObjectIds.Double,
+                "Simulated duration of one complete tick in seconds",
             ),
         )
         for name, value, variant_type, data_type, description in variable_specs:
@@ -414,6 +429,7 @@ def _state_status(error: StateError) -> ua.StatusCode:
     if error.kind in (
         StateErrorKind.INVALID_TICK_COUNT,
         StateErrorKind.INVALID_TICK_INTERVAL,
+        StateErrorKind.INVALID_SIMULATED_TICK_SECONDS,
     ):
         return ua.StatusCode(ua.StatusCodes.BadInvalidArgument)
     if error.kind == StateErrorKind.TICK_OVERFLOW:
