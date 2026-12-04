@@ -7,4 +7,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY tcl_heating_unit.py streamlit_app.py ./
 
-EXPOSE 4840 8501
+EXPOSE 4841 8501
