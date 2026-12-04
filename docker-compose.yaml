@@ -27,7 +27,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["/usr/local/bin/tickgen"]
+    command: ["uv", "run", "--locked", "--no-project", "/opt/tickgen/main.py"]
     ports:
       - "4840:4840"
 
