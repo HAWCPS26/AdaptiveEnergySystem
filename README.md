@@ -10,6 +10,7 @@ communicate over OPC UA in the `urn:AdaptiveEnergySystem` namespace.
 | `tickgen` | `opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen` | Advances simulated time in 15-minute ticks |
 | `dl` | `opc.tcp://dl:4842/AdaptiveEnergySystem/DeferrableLoad` | Externally controlled deferrable washing machine |
 | `example_subscriber` | client only | Prints each TickGen tick |
+| `gas-power-station` | `opc.tcp://gas-power-station:4843/AdaptiveEnergySystem/GasPowerStation` | Gas power station (tank, turbine, generator) that reacts to TickGen |
 
 ## Running the simulation
 

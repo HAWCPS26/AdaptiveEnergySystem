@@ -81,6 +81,22 @@ services:
     depends_on:
       - tcl
 
+  # --- Gas Power Station (producer/gas-power-station) ---
+  gas-power-station:
+    build:
+      context: ./producer/gas-power-station
+    init: true
+    ports:
+      - "4843:4843"
+    environment:
+      GAS_STATION_PORT: "4843"
+    env_file:
+      - .env
+    networks:
+      - powergrid
+    depends_on:
+      - tickgen
+
 networks:
   powergrid:
     driver: bridge
