@@ -1,8 +1,8 @@
 """Generator of the gas power station."""
 
-import random
-
 from asyncua import Server, ua
+
+from . import turbine
 
 NAME = "Generator"
 POWER = f"GasPowerStation.{NAME}.Power"
@@ -14,10 +14,12 @@ class Generator:
 
     def __init__(self, server: Server, ns: int) -> None:
         self._power = server.get_node(ua.NodeId(POWER, ns))
+        self._turning_rate = server.get_node(ua.NodeId(turbine.TURNING_RATE, ns))
 
     async def apply_tick(self, tick) -> None:
-        """Write random power; a stand-in for the real model."""
-        power_kw = random.uniform(0.0, MAX_POWER_KW)
+        """Produce power for the turning rate; a stand-in for the real model."""
+        turning_rate_pc = await self._turning_rate.read_value()
+        power_kw = MAX_POWER_KW * turning_rate_pc / 100.0
         # The write publishes the value to subscribers, but only if it changed.
         await self._power.write_value(ua.Variant(power_kw, ua.VariantType.Double))
         print(
