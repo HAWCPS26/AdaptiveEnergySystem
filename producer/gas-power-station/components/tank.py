@@ -4,7 +4,7 @@ import random
 
 from asyncua import Server, ua
 
-from . import generator
+from . import gas_connection, generator
 
 NAME = "Tank"
 INLET = f"GasPowerStation.{NAME}.Inlet"
@@ -19,12 +19,16 @@ class Tank:
     def __init__(self, server: Server, ns: int) -> None:
         self._fill_level = server.get_node(ua.NodeId(FILL_LEVEL, ns))
         self._power = server.get_node(ua.NodeId(generator.POWER, ns))
+        self._inflow = server.get_node(ua.NodeId(gas_connection.INFLOW, ns))
 
     async def apply_tick(self, tick) -> None:
-        """Lose what the station produced from the tank in this tick."""
+        """Take in the inflow and lose what was produced; a full tank stays full."""
+        inflow_kw = await self._inflow.read_value()
         power_kw = await self._power.read_value()
         fill_level_kwh = await self._fill_level.read_value()
-        fill_level_kwh -= power_kw * tick.hours
+        fill_level_kwh = min(
+            MAX_FILL_LEVEL_KWH, fill_level_kwh + (inflow_kw - power_kw) * tick.hours
+        )
         await self._fill_level.write_value(
             ua.Variant(fill_level_kwh, ua.VariantType.Double)
         )
