@@ -5,7 +5,6 @@ Subscribes to TickGen and exposes the station and its components
 """
 
 import asyncio
-import os
 
 from asyncua import Server
 
@@ -14,28 +13,29 @@ import tick_client
 from components.generator import Generator
 from components.tank import Tank
 from components.turbine import Turbine
+from config import StationConfig
 
-STATION_HOST = os.environ.get("GAS_STATION_HOST", "0.0.0.0")
-STATION_PORT = int(os.environ.get("GAS_STATION_PORT", "4841"))
 NAMESPACE_URI = "urn:AdaptiveEnergySystem"
 
 
 async def main() -> None:
+    config = StationConfig.from_env()
     server = Server()
     await server.init()
     server.set_server_name("Gas Power Station")
     server.set_endpoint(
-        f"opc.tcp://{STATION_HOST}:{STATION_PORT}/AdaptiveEnergySystem/GasPowerStation"
+        f"opc.tcp://{config.host}:{config.port}/AdaptiveEnergySystem/GasPowerStation"
     )
     ns = await server.register_namespace(NAMESPACE_URI)
-    await components.build(server, ns)
+    await components.build(server, ns, config)
 
     async with server:
-        print(f"Gas power station listening on {STATION_HOST}:{STATION_PORT}")
-        tank = Tank(server, ns)
-        turbine = Turbine(server, ns)
-        generator = Generator(server, ns, turbine.turning_rate)
-        async for tick in tick_client.subscribe():
+        print(f"Gas power station listening on {config.host}:{config.port}")
+        tank = Tank(server, ns, config)
+        turbine = Turbine(server, ns, config)
+        generator = Generator(server, ns, config, turbine.turning_rate)
+        ticks = tick_client.subscribe(config.tickgen_url, config.ticks_to_run)
+        async for tick in ticks:
             print(
                 f"tick {tick.number}: {tick.simulation_time:%Y-%m-%d %H:%M} "
                 f"until {tick.end:%H:%M} UTC"

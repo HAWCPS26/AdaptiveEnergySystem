@@ -1,0 +1,115 @@
+"""Environment-based configuration of the gas power station."""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+# Settings read from GAS_STATION_<NAME>; the TickGen URL keeps its shared variable.
+FLOAT_SETTINGS = (
+    "max_power_kw",
+    "max_fill_level_kwh",
+    "start_fill_level_kwh",
+    "run_turning_rate_percent",
+    "min_turning_rate_percent",
+    "max_turning_rate_percent",
+    "max_inflow_rate_kw",
+    "max_outflow_rate_kw",
+)
+
+
+class ConfigurationError(ValueError):
+    """An invalid gas power station setting."""
+
+
+@dataclass(slots=True)
+class StationConfig:
+    """The station's fixed settings.
+
+    Energy is given in kWh and power and flow rates in kW. The inflow is what
+    the gas connection feeds into the tank, the outflow what the tank releases.
+    """
+
+    host: str = "0.0.0.0"
+    port: int = 4841
+    tickgen_url: str = "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen"
+    ticks_to_run: int = 96
+    max_power_kw: float = 500_000.0
+    max_fill_level_kwh: float = 4_000_000.0
+    start_fill_level_kwh: float = 2_000_000.0
+    run_turning_rate_percent: float = 90.0
+    min_turning_rate_percent: float = 60.0
+    max_turning_rate_percent: float = 100.0
+    max_inflow_rate_kw: float = 300_000.0
+    max_outflow_rate_kw: float = 500_000.0
+
+    @classmethod
+    def from_env(cls) -> StationConfig:
+        """Load the station's settings from environment variables."""
+        config = cls()
+        config.host = os.environ.get("GAS_STATION_HOST", config.host)
+        config.port = _int_from_env("GAS_STATION_PORT", config.port)
+        config.tickgen_url = os.environ.get("TICKGEN_URL", config.tickgen_url)
+        config.ticks_to_run = _int_from_env(
+            "GAS_STATION_TICKS_TO_RUN", config.ticks_to_run
+        )
+        for name in FLOAT_SETTINGS:
+            setting = f"GAS_STATION_{name.upper()}"
+            setattr(config, name, _float_from_env(setting, getattr(config, name)))
+        config.check()
+        return config
+
+    def check(self) -> None:
+        """Raise for settings the station cannot work with."""
+        if not 1 <= self.port <= 65535:
+            raise ConfigurationError(
+                f"port must be between 1 and 65535, not {self.port}"
+            )
+        if self.ticks_to_run < 1:
+            raise ConfigurationError(
+                f"ticks_to_run must be greater than zero, not {self.ticks_to_run}"
+            )
+        if self.max_power_kw <= 0 or self.max_fill_level_kwh <= 0:
+            raise ConfigurationError(
+                "max_power_kw and max_fill_level_kwh must be greater than zero"
+            )
+        if not 0 <= self.start_fill_level_kwh <= self.max_fill_level_kwh:
+            raise ConfigurationError(
+                "start_fill_level_kwh must lie between zero and "
+                f"max_fill_level_kwh, not {self.start_fill_level_kwh}"
+            )
+        rates = (
+            self.min_turning_rate_percent,
+            self.run_turning_rate_percent,
+            self.max_turning_rate_percent,
+        )
+        if not 0 <= rates[0] <= rates[1] <= rates[2] <= 100:
+            raise ConfigurationError(
+                f"turning rates must satisfy 0 <= min <= run <= max <= 100, not {rates}"
+            )
+        if self.max_inflow_rate_kw < 0 or self.max_outflow_rate_kw < 0:
+            raise ConfigurationError("flow rates must not be negative")
+
+
+def _int_from_env(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    try:
+        return int(value, 10)
+    except ValueError as error:
+        raise ConfigurationError(f"Invalid {name} value {value!r}: {error}") from error
+
+
+def _float_from_env(name: str, default: float) -> float:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    try:
+        parsed = float(value)
+    except ValueError as error:
+        raise ConfigurationError(f"Invalid {name} value {value!r}: {error}") from error
+    if not math.isfinite(parsed):
+        raise ConfigurationError(f"Invalid {name} value {value!r}: must be finite")
+    return parsed
