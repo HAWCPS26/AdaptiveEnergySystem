@@ -30,13 +30,13 @@ async def main() -> None:
 
     async with server:
         print(f"Gas power station listening on {STATION_HOST}:{STATION_PORT}")
-        generator = Generator()
+        generator = Generator(server, ns)
         async for tick in tick_client.subscribe():
             print(
                 f"tick {tick.number}: {tick.simulation_time:%Y-%m-%d %H:%M} "
                 f"until {tick.end:%H:%M} UTC"
             )
-            generator.apply_tick(tick)
+            await generator.apply_tick(tick)
 
 
 if __name__ == "__main__":
