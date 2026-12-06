@@ -2,9 +2,9 @@
 
 from asyncua import Server, ua
 
-from . import boiler, gas_connection, generator, piping, tank, turbine
+from . import gas_connection, generator, piping, tank, turbine
 
-COMPONENTS = [boiler, generator, gas_connection, tank, turbine]
+COMPONENTS = [gas_connection, generator, tank, turbine]
 
 
 async def build(server: Server, ns: int) -> None:

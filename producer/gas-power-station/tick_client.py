@@ -34,6 +34,11 @@ class Tick:
         """Simulated time at which the next tick takes over."""
         return self.simulation_time + self.duration
 
+    @property
+    def hours(self) -> float:
+        """Length of the simulated period in hours."""
+        return self.duration.total_seconds() / 3600.0
+
 
 class _TickNumbers:
     """Puts the number of every newly emitted tick on a queue."""

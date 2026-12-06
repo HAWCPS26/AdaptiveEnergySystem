@@ -12,6 +12,7 @@ from asyncua import Server
 import components
 import tick_client
 from components.generator import Generator
+from components.tank import Tank
 from components.turbine import Turbine
 
 STATION_HOST = os.environ.get("GAS_STATION_HOST", "0.0.0.0")
@@ -31,16 +32,19 @@ async def main() -> None:
 
     async with server:
         print(f"Gas power station listening on {STATION_HOST}:{STATION_PORT}")
+        tank = Tank(server, ns)
         turbine = Turbine(server, ns)
-        generator = Generator(server, ns)
+        generator = Generator(server, ns, turbine.turning_rate)
         async for tick in tick_client.subscribe():
             print(
                 f"tick {tick.number}: {tick.simulation_time:%Y-%m-%d %H:%M} "
                 f"until {tick.end:%H:%M} UTC"
             )
-            # The generator reads the rate the turbine wrote in this tick.
+            # The generator reads the rate the turbine wrote in this tick; the
+            # tank is emptied last, after the turbine decided on its level.
             await turbine.apply_tick(tick)
             await generator.apply_tick(tick)
+            await tank.apply_tick(tick)
 
 
 if __name__ == "__main__":

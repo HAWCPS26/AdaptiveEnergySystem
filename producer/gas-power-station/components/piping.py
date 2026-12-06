@@ -6,13 +6,14 @@ the inlet of another, so the gas flow is part of the address space.
 
 from asyncua import Server, ua
 
-from . import gas_connection, tank
+from . import gas_connection, tank, turbine
 
 FEEDS_INTO = "FeedsInto"
 
 # Which outlet feeds which inlet.
 FEED_LINES = [
     (gas_connection.OUTLET, tank.INLET),
+    (tank.OUTLET, turbine.INLET),
 ]
 
 
