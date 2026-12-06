@@ -34,17 +34,28 @@ async def main() -> None:
         tank = Tank(server, ns, config)
         turbine = Turbine(server, ns, config)
         generator = Generator(server, ns, config, turbine.turning_rate)
-        ticks = tick_client.subscribe(config.tickgen_url, config.ticks_to_run)
-        async for tick in ticks:
-            print(
-                f"tick {tick.number}: {tick.simulation_time:%Y-%m-%d %H:%M} "
-                f"until {tick.end:%H:%M} UTC"
-            )
-            # The generator reads the rate the turbine wrote in this tick; the
-            # tank is emptied last, after the turbine decided on its level.
-            await turbine.apply_tick(tick)
-            await generator.apply_tick(tick)
-            await tank.apply_tick(tick)
+        # TickGen may start later or go away; the station keeps its state and
+        # connects again, which also restarts the ticks if TickGen stopped.
+        while True:
+            try:
+                async for tick in tick_client.subscribe(
+                    config.tickgen_url, config.ticks_to_run
+                ):
+                    print(
+                        f"tick {tick.number}: {tick.simulation_time:%Y-%m-%d %H:%M} "
+                        f"until {tick.end:%H:%M} UTC"
+                    )
+                    # The generator reads the rate the turbine wrote in this tick;
+                    # the tank is emptied last, after the turbine decided on its level.
+                    await turbine.apply_tick(tick)
+                    await generator.apply_tick(tick)
+                    await tank.apply_tick(tick)
+            except ConnectionError as error:
+                print(
+                    f"TickGen is not available ({error}); "
+                    f"retrying in {config.retry_seconds} seconds"
+                )
+                await asyncio.sleep(config.retry_seconds)
 
 
 if __name__ == "__main__":

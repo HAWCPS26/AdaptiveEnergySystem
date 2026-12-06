@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 # Settings read from GAS_STATION_<NAME>; the TickGen URL keeps its shared variable.
 FLOAT_SETTINGS = (
+    "retry_seconds",
     "max_power_kw",
     "max_fill_level_kwh",
     "start_fill_level_kwh",
@@ -35,6 +36,7 @@ class StationConfig:
     port: int = 4841
     tickgen_url: str = "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen"
     ticks_to_run: int = 96
+    retry_seconds: float = 2.0
     max_power_kw: float = 500_000.0
     max_fill_level_kwh: float = 4_000_000.0
     start_fill_level_kwh: float = 2_000_000.0
@@ -69,6 +71,10 @@ class StationConfig:
         if self.ticks_to_run < 1:
             raise ConfigurationError(
                 f"ticks_to_run must be greater than zero, not {self.ticks_to_run}"
+            )
+        if self.retry_seconds <= 0:
+            raise ConfigurationError(
+                f"retry_seconds must be greater than zero, not {self.retry_seconds}"
             )
         if self.max_power_kw <= 0 or self.max_fill_level_kwh <= 0:
             raise ConfigurationError(
