@@ -1,6 +1,6 @@
 # Deferrable washing machine
 
-A washing machine that is controlled from the outside over OPC UA.
+A washing machine with autonmous scheduling and external OPC UA controls.
 
 ## Control contract
 
@@ -12,7 +12,16 @@ A washing machine that is controlled from the outside over OPC UA.
 | `Resume` | none | Continues a paused cycle from the same point. |
 | `Stop` | none | Ends a running or paused cycle and discards its progress. |
 
-There is no automatic start. If no EMS calls `Start`, the machine stays `Idle`.
+## Automatic schedule
+
+The machine selects the next feasible 08:00 or 17:00 finish-by deadline. Its
+latest safe start is 90 minutes before that deadline. The actual start is
+randomized within a two-hour window before the latest safe start, so the cycle
+always remains able to finish on time. If a deadline is already infeasible, the
+scheduler moves to the next target, including the following day.
+
+An external `Start` cancels the pending autonomous schedule. `Pause`, `Resume`,
+and `Stop` remain available for externally driven cycles and automatic cycles.
 
 ## Running
 
