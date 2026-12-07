@@ -14,6 +14,18 @@ A washing machine that is controlled from the outside over OPC UA.
 
 There is no automatic start. If no EMS calls `Start`, the machine stays `Idle`.
 
+## Running
+
+```sh
+uv run --locked --no-project main.py
+```
+
+The endpoint defaults to
+`opc.tcp://127.0.0.1:4842/AdaptiveEnergySystem/DeferrableLoad`. Configuration
+uses the existing `DL_HOST`, `DL_PORT`, `DL_ENDPOINT_PATH`,
+`DL_DISCOVERY_URL`, `DL_PKI_DIR`, `DL_CLIENT_PKI_DIR`, and `TICKGEN_URL`
+environment variables. `DL_LOG_LEVEL` controls logging.
+
 ## Cycle model
 
 | Phase | Duration | Average power | Energy |

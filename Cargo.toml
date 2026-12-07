@@ -1,5 +1,5 @@
 [workspace]
-members = ["example_subscriber", "load/dl"]
+members = ["example_subscriber"]
 resolver = "2"
 
 [workspace.package]
