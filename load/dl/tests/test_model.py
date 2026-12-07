@@ -93,6 +93,18 @@ class DeferrableLoadTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot.current_power_kw, 0.2)
         self.assertAlmostEqual(snapshot.expected_power_kw, 12.25 / 30.0)
 
+    def test_scale_multiplies_power_outputs(self) -> None:
+        load = load_with_deadline()
+        load.set_scale(100)
+        load.start()
+        self.assertAlmostEqual(load.snapshot().expected_power_kw, 73.333332, 5)
+
+        load.on_tick(at(8, 0), 15)
+        snapshot = load.snapshot()
+        self.assertEqual(snapshot.scale, 100)
+        self.assertAlmostEqual(snapshot.current_power_kw, 73.333332, 5)
+        self.assertAlmostEqual(snapshot.expected_power_kw, 200.0)
+
     def test_stop_discards_progress_and_allows_a_new_start(self) -> None:
         load = load_with_deadline()
         load.start()

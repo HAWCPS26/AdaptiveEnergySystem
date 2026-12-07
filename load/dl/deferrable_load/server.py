@@ -209,6 +209,13 @@ class DeferrableLoadServer:
                 "Expected average power for the next tick in kW, assuming no changes",
             ),
             (
+                "Scale",
+                snapshot.scale,
+                ua.VariantType.Int32,
+                ua.ObjectIds.Int32,
+                "Integer multiplier applied to Power and ExpectedPower",
+            ),
+            (
                 "EnergyDeliveredKwh",
                 snapshot.energy_delivered_kwh,
                 ua.VariantType.Double,
@@ -251,6 +258,15 @@ class DeferrableLoadServer:
             )
             self.nodes[name] = node_id
             self.variables[name] = variable
+
+        await self.variables["Scale"].set_writable()
+        status, _ = self.server.iserver.aspace.add_datachange_callback(
+            self.nodes["Scale"],
+            ua.AttributeIds.Value,
+            self._scale_changed,
+        )
+        if status.is_bad():
+            raise RuntimeError(f"Could not register the Scale write callback: {status}")
 
     async def _add_methods(self, parent: Node) -> None:
         methods = (
@@ -347,6 +363,18 @@ class DeferrableLoadServer:
         logger.info("Washing machine %s", message)
         return ua.StatusCode(ua.StatusCodes.Good)
 
+    async def _scale_changed(self, handle: int, value: ua.DataValue) -> None:
+        scale = value.Value.Value
+        if (
+            not isinstance(scale, int)
+            or isinstance(scale, bool)
+            or scale == self.load.scale
+        ):
+            return
+        self.load.set_scale(scale)
+        await self._publish_snapshot()
+        logger.info("Washing machine power scale set to %s", scale)
+
     async def _set_tickgen_connected(self, connected: bool) -> None:
         self.load.set_tickgen_connected(connected)
         await self._publish_snapshot()
@@ -417,6 +445,7 @@ class DeferrableLoadServer:
             ("ProgressPercent", snapshot.progress_percent, ua.VariantType.Double),
             ("Power", snapshot.current_power_kw, ua.VariantType.Double),
             ("ExpectedPower", snapshot.expected_power_kw, ua.VariantType.Double),
+            ("Scale", snapshot.scale, ua.VariantType.Int32),
             (
                 "EnergyDeliveredKwh",
                 snapshot.energy_delivered_kwh,

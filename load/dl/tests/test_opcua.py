@@ -141,6 +141,7 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
             "ProgressPercent": ua.ObjectIds.Double,
             "Power": ua.ObjectIds.Double,
             "ExpectedPower": ua.ObjectIds.Double,
+            "Scale": ua.ObjectIds.Int32,
             "EnergyDeliveredKwh": ua.ObjectIds.Double,
             "CycleEnergyKwh": ua.ObjectIds.Double,
             "SimulationTime": ua.ObjectIds.DateTime,
@@ -187,6 +188,14 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.call("Start")).StatusCode.is_good())
         self.assertEqual(await self.read("State"), "Running")
         self.assertEqual(await self.read("Power"), 0.0)
+        self.assertAlmostEqual(await self.read("ExpectedPower"), 0.733333, 6)
+        self.assertEqual(await self.read("Scale"), 1)
+
+        scale_node = self.client.get_node(self.node_id("Scale"))
+        await scale_node.write_value(100, ua.VariantType.Int32)
+        self.assertEqual(await self.read("Scale"), 100)
+        self.assertAlmostEqual(await self.read("ExpectedPower"), 73.333332, 5)
+        await scale_node.write_value(1, ua.VariantType.Int32)
         self.assertAlmostEqual(await self.read("ExpectedPower"), 0.733333, 6)
         self.assertEqual(
             (await self.call("Start")).StatusCode,

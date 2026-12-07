@@ -46,6 +46,7 @@ class LoadSnapshot:
     cycle_elapsed_minutes: float
     cycle_remaining_minutes: float
     progress_percent: float
+    scale: int
     current_power_kw: float
     expected_power_kw: float
     energy_delivered_kwh: float
@@ -67,6 +68,7 @@ class DeferrableLoad:
         self._cycle_elapsed_minutes = 0.0
         self._energy_delivered_kwh = 0.0
         self._current_power_kw = 0.0
+        self._scale = 1
         self._tick_minutes = DEFAULT_TICK_MINUTES
         self._last_phase = profile.PHASES[0].name
         self._completed_at: datetime | None = None
@@ -81,6 +83,10 @@ class DeferrableLoad:
     @property
     def last_simulation_time(self) -> datetime | None:
         return self._last_simulation_time
+
+    @property
+    def scale(self) -> int:
+        return self._scale
 
     def snapshot(self) -> LoadSnapshot:
         duration = float(profile.CYCLE_DURATION_MINUTES)
@@ -104,8 +110,9 @@ class DeferrableLoad:
                 max(self._cycle_elapsed_minutes / duration * 100.0, 0.0),
                 100.0,
             ),
-            current_power_kw=self._current_power_kw,
-            expected_power_kw=self._expected_power_kw(),
+            scale=self._scale,
+            current_power_kw=self._current_power_kw * self._scale,
+            expected_power_kw=self._expected_power_kw() * self._scale,
             energy_delivered_kwh=self._energy_delivered_kwh,
             cycle_energy_kwh=profile.cycle_energy_kwh(),
             simulation_time=self._last_simulation_time,
@@ -114,6 +121,10 @@ class DeferrableLoad:
 
     def set_tickgen_connected(self, connected: bool) -> None:
         self._tickgen_connected = connected
+
+    def set_scale(self, scale: int) -> None:
+        """Set the multiplier applied to the reported power outputs."""
+        self._scale = scale
 
     def set_deadline(self, deadline: datetime) -> None:
         """Set the simulation time by which the cycle must finish."""
