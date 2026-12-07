@@ -5,7 +5,7 @@ description = "OPC UA power and expected-power aggregation service"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "LGPL-2.1-only"
-dependencies = ["asyncua==2.1.0"]
+dependencies = ["asyncua==2.1.0", "aes-opcua"]
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

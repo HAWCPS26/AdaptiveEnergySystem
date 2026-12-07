@@ -3,10 +3,9 @@
 An OPC UA client and server that subscribes to power sources and publishes their
 sum.
 
-When `LDS_URL` is set, the aggregator also calls `FindServers` every five
-seconds and subscribes to newly discovered power sources. Static and discovered
-endpoints are deduplicated. The LDS, TickGen, and the aggregator itself are
-ignored during discovery.
+The aggregator calls `FindServers` every five seconds and subscribes to newly
+discovered power sources. It discovers TickGen by application URI in the same
+way. The LDS, TickGen, and the aggregator itself are ignored as power sources.
 
 For each reachable source, the client browses below `Objects` for variables
 named `Power` and `ExpectedPower`. It subscribes to both and caches their latest
@@ -32,9 +31,7 @@ Object `PowerAggregator`:
 | `AGGREGATOR_PORT` | `4844` |
 | `AGGREGATOR_ENDPOINT_PATH` | `/AdaptiveEnergySystem/PowerAggregator` |
 | `AGGREGATOR_DISCOVERY_URL` | Derived from host, port, and path |
-| `AGGREGATOR_SOURCE_URLS` | Local deferrable-load endpoint |
-| `TICKGEN_URL` | Local TickGen endpoint |
-| `LDS_URL` | Unset; enables Local Discovery Server lookups |
+| `LDS_URL` | `opc.tcp://127.0.0.1:4845/AdaptiveEnergySystem/Discovery` |
 | `AGGREGATOR_LOG_LEVEL` | `INFO` |
 
 ## Running and checks

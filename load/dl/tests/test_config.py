@@ -19,7 +19,6 @@ class ConfigurationTests(unittest.TestCase):
             ),
             "DL_PKI_DIR": "/tmp/load-pki",
             "DL_CLIENT_PKI_DIR": "/tmp/load-client-pki",
-            "TICKGEN_URL": "opc.tcp://tickgen:4840/custom/tickgen",
             "LDS_URL": "opc.tcp://discovery:4845/AdaptiveEnergySystem/Discovery",
             "DL_APPLICATION_URI": "urn:AdaptiveEnergySystem:Washer1",
         }
@@ -30,7 +29,6 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config.endpoint_path, "/custom/load")
         self.assertEqual(config.pki_dir, Path("/tmp/load-pki"))
         self.assertEqual(config.client_pki_dir, Path("/tmp/load-client-pki"))
-        self.assertEqual(config.tickgen_url, environment["TICKGEN_URL"])
         self.assertEqual(config.lds_url, environment["LDS_URL"])
         self.assertEqual(config.application_uri, environment["DL_APPLICATION_URI"])
         self.assertEqual(config.endpoint_url(), environment["DL_DISCOVERY_URL"])

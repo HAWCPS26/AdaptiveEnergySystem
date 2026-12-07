@@ -4,19 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Coroutine
 from datetime import datetime, timezone
-from typing import Any
 
-from asyncua import Node, Server, ua
+from aes_opcua import OpcUaService
+from asyncua import Node, ua
 
 from .config import ServerConfig
-from .constants import (
-    APPLICATION_URI,
-    NAMESPACE_URI,
-    SIMULATED_TICK_MINUTES,
-    SOFTWARE_VERSION,
-)
+from .constants import APPLICATION_URI, SIMULATED_TICK_MINUTES, SOFTWARE_VERSION
 from .state import StateError, StateErrorKind, TickState
 
 ELAPSED_REFRESH_SECONDS = 0.05
@@ -24,45 +18,21 @@ ELAPSED_REFRESH_SECONDS = 0.05
 logger = logging.getLogger(__name__)
 
 
-class TickGenServer:
+class TickGenServer(OpcUaService):
     """AsyncUA server with TickGen's original external OPC UA API."""
 
+    APPLICATION_URI = APPLICATION_URI
+    SERVER_NAME = "Adaptive Energy System TickGen"
+    PRODUCT_NAME = "TickGen"
+    SOFTWARE_VERSION = SOFTWARE_VERSION
+
     def __init__(self, config: ServerConfig) -> None:
-        self.config = config
+        super().__init__(config)
         self.state = TickState(config.start_time, config.tick_interval)
-        self.server = Server()
-        self.ns = 0
         self.object_id = ua.NodeId()
-        self.nodes: dict[str, ua.NodeId] = {}
-        self.variables: dict[str, Node] = {}
         self._changed = asyncio.Event()
-        self._stopped = asyncio.Event()
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._started = False
 
-    async def setup(self) -> None:
-        """Initialize the endpoint and address space without opening the listener."""
-        await self.server.init()
-        await self.server.set_application_uri(APPLICATION_URI)
-        self.server.product_uri = APPLICATION_URI
-        self.server.set_server_name("Adaptive Energy System TickGen")
-        self.server.application_type = ua.ApplicationType.Server
-        await self.server.set_build_info(
-            APPLICATION_URI,
-            "Adaptive Energy System",
-            "TickGen",
-            SOFTWARE_VERSION,
-            "1",
-            datetime.now(timezone.utc),
-        )
-        self.server.set_endpoint(self.config.endpoint_url())
-        self.server.socket_address = (self.config.host, self.config.port)
-        self.server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
-        self.server.set_identity_tokens([ua.AnonymousIdentityToken])
-        self.server.set_match_discovery_endpoint_url(False)
-        self.server.set_match_discovery_client_ip(False)
-
-        self.ns = await self.server.register_namespace(NAMESPACE_URI)
+    async def setup_address_space(self) -> None:
         self.object_id = self._node_id("TickGenerator")
         tick_generator = await self.server.nodes.objects.add_object(
             self.object_id,
@@ -77,60 +47,11 @@ class TickGenServer:
 
     async def start_server(self) -> None:
         """Open the OPC UA listener and start the tick runtime."""
-        if self._started:
-            return
-        await self.server.start()
-        # asyncua lowercases this ID; retain the ID advertised by async-opcua.
-        for endpoint in self.server.iserver.endpoints:
-            for token in endpoint.UserIdentityTokens:
-                if token.TokenType == ua.UserTokenType.Anonymous:
-                    token.PolicyId = "ANONYMOUS"
-        self._started = True
-        if self.config.lds_url:
-            self._spawn(self._register_to_discovery(), "discovery-registration")
-        self._spawn(self._ticker(), "ticker")
-        self._spawn(self._elapsed_sampler(), "elapsed-time sampler")
-        logger.info("TickGen OPC UA endpoint: %s", self.config.endpoint_url())
-
-    async def stop(self) -> None:
-        """Stop background tasks and close all OPC UA sessions."""
-        self._stopped.set()
-        current = asyncio.current_task()
-        tasks = [task for task in self._tasks if task is not current]
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self._tasks.clear()
-        if self._started:
-            await self.server.stop()
-            self._started = False
-
-    def request_stop(self) -> None:
-        """Ask run() to return; suitable for a signal handler."""
-        self._stopped.set()
-
-    async def run(self) -> None:
-        """Run until stop() is called or a process signal is received."""
-        if not self._started:
-            await self.start_server()
-        try:
-            await self._stopped.wait()
-        finally:
-            await self.stop()
-
-    async def _register_to_discovery(self) -> None:
-        while not self._stopped.is_set():
-            try:
-                await self.server.register_to_discovery(self.config.lds_url, period=30)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:  # noqa: BLE001 - the LDS may not be ready yet
-                logger.warning("LDS registration failed (%s); retrying", error)
-                await asyncio.sleep(1.0)
-            else:
-                logger.info("Registered TickGen with %s", self.config.lds_url)
-                return
+        was_started = self._started
+        await super().start_server()
+        if not was_started:
+            self._spawn(self._ticker(), "ticker")
+            self._spawn(self._elapsed_sampler(), "elapsed-time sampler")
 
     def start_after(self, ticks: int, delay: float) -> None:
         """Start a finite run after a wall-clock delay."""
@@ -202,20 +123,7 @@ class TickGenServer:
                 "Simulated duration of one complete tick",
             ),
         )
-        for name, value, variant_type, data_type, description in variable_specs:
-            node_id = self._node_id(f"TickGenerator.{name}")
-            variable = await parent.add_variable(
-                node_id,
-                self._qualified_name(name),
-                ua.Variant(value, variant_type),
-                datatype=ua.NodeId(data_type),
-            )
-            await variable.write_attribute(
-                ua.AttributeIds.Description,
-                ua.DataValue(ua.Variant(ua.LocalizedText(description))),
-            )
-            self.nodes[name] = node_id
-            self.variables[name] = variable
+        await self.add_variables(parent, "TickGenerator", variable_specs)
 
     async def _add_methods(self, parent: Node) -> None:
         methods = (
@@ -401,17 +309,6 @@ class TickGenServer:
             logger.warning("Could not start the delayed tick run: %s", error)
         else:
             logger.info("Started %s ticks after a %s-second delay", ticks, delay)
-
-    def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
-        task = asyncio.create_task(coroutine, name=f"tickgen-{name}")
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    def _node_id(self, identifier: str) -> ua.NodeId:
-        return ua.NodeId(identifier, self.ns, ua.NodeIdType.String)
-
-    def _qualified_name(self, name: str) -> ua.QualifiedName:
-        return ua.QualifiedName(name, self.ns)
 
 
 def _has_argument_type(

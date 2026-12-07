@@ -23,9 +23,9 @@ uv run --locked --package deferrable-load main.py
 The endpoint defaults to
 `opc.tcp://127.0.0.1:4842/AdaptiveEnergySystem/DeferrableLoad`. Configuration
 uses `DL_APPLICATION_URI`, `DL_HOST`, `DL_PORT`, `DL_ENDPOINT_PATH`,
-`DL_DISCOVERY_URL`, `DL_PKI_DIR`, `DL_CLIENT_PKI_DIR`, `TICKGEN_URL`, and
-`LDS_URL` environment variables. Set a unique application URI for each appliance
-when using discovery. `DL_LOG_LEVEL` controls logging.
+`DL_DISCOVERY_URL`, `DL_PKI_DIR`, `DL_CLIENT_PKI_DIR`, and `LDS_URL`
+environment variables. TickGen is discovered through the LDS. Set a unique
+application URI for each appliance. `DL_LOG_LEVEL` controls logging.
 
 ## Cycle model
 

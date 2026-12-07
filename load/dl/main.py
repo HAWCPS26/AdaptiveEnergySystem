@@ -3,8 +3,8 @@
 import asyncio
 import logging
 import os
-import signal
 
+from aes_opcua import run_service
 from deferrable_load import DeferrableLoadServer, LoadConfig
 
 logger = logging.getLogger(__name__)
@@ -16,15 +16,8 @@ async def main() -> None:
     await load.setup()
     load.start_sync()
 
-    loop = asyncio.get_running_loop()
-    for signal_number in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(signal_number, load.request_stop)
-        except (NotImplementedError, RuntimeError):
-            pass
-
     logger.info("Washing machine OPC UA endpoint: %s", config.endpoint_url())
-    await load.run()
+    await run_service(load)
 
 
 if __name__ == "__main__":
