@@ -139,7 +139,8 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
             "CycleElapsedMinutes": ua.ObjectIds.Double,
             "CycleRemainingMinutes": ua.ObjectIds.Double,
             "ProgressPercent": ua.ObjectIds.Double,
-            "CurrentPowerKw": ua.ObjectIds.Double,
+            "Power": ua.ObjectIds.Double,
+            "ExpectedPower": ua.ObjectIds.Double,
             "EnergyDeliveredKwh": ua.ObjectIds.Double,
             "CycleEnergyKwh": ua.ObjectIds.Double,
             "SimulationTime": ua.ObjectIds.DateTime,
@@ -185,6 +186,8 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue((await self.call("Start")).StatusCode.is_good())
         self.assertEqual(await self.read("State"), "Running")
+        self.assertEqual(await self.read("Power"), 0.0)
+        self.assertAlmostEqual(await self.read("ExpectedPower"), 0.733333, 6)
         self.assertEqual(
             (await self.call("Start")).StatusCode,
             ua.StatusCode(ua.StatusCodes.BadInvalidState),
@@ -207,7 +210,8 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(await self.read("ProgressPercent"), 100.0)
         self.assertEqual(await self.read("CycleElapsedMinutes"), 90.0)
         self.assertEqual(await self.read("CycleRemainingMinutes"), 0.0)
-        self.assertEqual(await self.read("CurrentPowerKw"), 0.0)
+        self.assertEqual(await self.read("Power"), 0.0)
+        self.assertEqual(await self.read("ExpectedPower"), 0.0)
         self.assertEqual(
             await self.read("SimulationTime"), START_TIME + timedelta(minutes=75)
         )
@@ -215,8 +219,10 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.call("Start")).StatusCode.is_good())
         self.assertTrue((await self.call("Pause")).StatusCode.is_good())
         self.assertEqual(await self.read("State"), "Paused")
+        self.assertEqual(await self.read("ExpectedPower"), 0.0)
         self.assertTrue((await self.call("Resume")).StatusCode.is_good())
         self.assertEqual(await self.read("State"), "Running")
+        self.assertAlmostEqual(await self.read("ExpectedPower"), 0.733333, 6)
         self.assertTrue((await self.call("Stop")).StatusCode.is_good())
         self.assertEqual(await self.read("State"), "Stopped")
         self.assertEqual(await self.read("CycleElapsedMinutes"), 0.0)

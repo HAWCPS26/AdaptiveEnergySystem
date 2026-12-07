@@ -195,11 +195,18 @@ class DeferrableLoadServer:
                 "Cycle progress from 0 to 100",
             ),
             (
-                "CurrentPowerKw",
+                "Power",
                 snapshot.current_power_kw,
                 ua.VariantType.Double,
                 ua.ObjectIds.Double,
-                "Average power during the most recent tick",
+                "Average power during the most recent tick in kW",
+            ),
+            (
+                "ExpectedPower",
+                snapshot.expected_power_kw,
+                ua.VariantType.Double,
+                ua.ObjectIds.Double,
+                "Expected average power for the next tick in kW, assuming no changes",
             ),
             (
                 "EnergyDeliveredKwh",
@@ -358,11 +365,13 @@ class DeferrableLoadServer:
             )
         logger.info(
             "Washing machine tick: state=%s phase=%s progress=%.1f%% "
-            "power=%.3f kW energy=%.4f kWh simulation_time=%s",
+            "power=%.3f kW expected_power=%.3f kW energy=%.4f kWh "
+            "simulation_time=%s",
             after.state.value,
             after.phase,
             after.progress_percent,
             after.current_power_kw,
+            after.expected_power_kw,
             after.energy_delivered_kwh,
             now.isoformat(),
         )
@@ -406,7 +415,8 @@ class DeferrableLoadServer:
                 ua.VariantType.Double,
             ),
             ("ProgressPercent", snapshot.progress_percent, ua.VariantType.Double),
-            ("CurrentPowerKw", snapshot.current_power_kw, ua.VariantType.Double),
+            ("Power", snapshot.current_power_kw, ua.VariantType.Double),
+            ("ExpectedPower", snapshot.expected_power_kw, ua.VariantType.Double),
             (
                 "EnergyDeliveredKwh",
                 snapshot.energy_delivered_kwh,
