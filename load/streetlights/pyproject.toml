@@ -1,0 +1,14 @@
+[project]
+name = "streetlights"
+version = "0.1.0"
+description = "Digital twin for a group of streetlights in the adaptive energy system"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "LGPL-2.1-only"
+dependencies = [
+    "asyncua==2.1.0",
+    "aes-opcua",
+]
+
+[tool.uv]
+package = false
