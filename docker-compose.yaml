@@ -1,5 +1,5 @@
 # Trick to avoid re-builds
-# Shared Rust application template (used by tickgen, dl, example_subscriber)
+# Shared application template (used by tickgen, dl, example_subscriber)
 x-app: &app
   image: adaptive-energy-system:latest
   env_file:
@@ -21,7 +21,7 @@ x-tcl-app: &tcl-app
     - powergrid
 
 services:
-  # --- Core Simulation Infrastructure (Rust Workspace) ---
+  # --- Core Simulation Infrastructure ---
   tickgen:
     <<: *app
     build:
@@ -33,7 +33,7 @@ services:
 
   dl:
     <<: *app
-    command: ["/usr/local/bin/deferrable_load"]
+    command: ["uv", "run", "--locked", "--no-project", "/opt/dl/main.py"]
     ports:
       - "4842:4842"
     depends_on:
