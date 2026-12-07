@@ -12,6 +12,7 @@ from asyncua import Node, ua
 from .config import LoadConfig
 from .constants import SOFTWARE_VERSION
 from .model import DeferrableLoad, LoadError, LoadSnapshot
+from .scheduler import WashScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +24,17 @@ class DeferrableLoadServer(OpcUaService):
     PRODUCT_NAME = "DeferrableLoad"
     SOFTWARE_VERSION = SOFTWARE_VERSION
 
-    def __init__(self, config: LoadConfig) -> None:
+    def __init__(
+        self,
+        config: LoadConfig,
+        random_source: Callable[[], float] | None = None,
+    ) -> None:
         super().__init__(config)
         self.APPLICATION_URI = config.application_uri
         self.load = DeferrableLoad()
+        self.scheduler = (
+            WashScheduler() if random_source is None else WashScheduler(random_source)
+        )
         self._sync_started = False
 
     async def setup_address_space(self) -> None:
@@ -250,7 +258,11 @@ class DeferrableLoadServer(OpcUaService):
         parent: ua.NodeId,
         *arguments: ua.Variant,
     ) -> ua.StatusCode:
-        return await self._control(arguments, self.load.start, "cycle started")
+        return await self._control(arguments, self._start_cycle, "cycle started")
+
+    def _start_cycle(self) -> None:
+        self.scheduler.clear()
+        self.load.start()
 
     async def _pause_method(
         self,
@@ -307,7 +319,7 @@ class DeferrableLoadServer(OpcUaService):
 
     async def _on_tick(self, tick: int, now: datetime, tick_minutes: int) -> None:
         before = self.load.snapshot()
-        self.load.on_tick(now, tick_minutes)
+        self.scheduler.advance(self.load, now, tick_minutes)
         after = self.load.snapshot()
         await self._publish_snapshot()
         if before.state != after.state or before.phase != after.phase:
