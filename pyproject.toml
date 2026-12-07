@@ -1,2 +1,2 @@
 [tool.uv.workspace]
-members = ["tickgen", "load/dl", "aggregator"]
+members = ["tickgen", "load/dl", "aggregator", "discovery"]

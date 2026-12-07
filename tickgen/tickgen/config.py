@@ -22,6 +22,7 @@ class ServerConfig:
     port: int = 4840
     endpoint_path: str = DEFAULT_ENDPOINT_PATH
     discovery_url: str | None = None
+    lds_url: str | None = None
     pki_dir: Path = Path("./pki")
     tick_interval: float = 10.0
     start_time: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -40,6 +41,8 @@ class ServerConfig:
         )
         if "TICKGEN_DISCOVERY_URL" in os.environ:
             config.discovery_url = os.environ["TICKGEN_DISCOVERY_URL"]
+        if "LDS_URL" in os.environ:
+            config.lds_url = os.environ["LDS_URL"]
         config.pki_dir = Path(os.environ.get("TICKGEN_PKI_DIR", config.pki_dir))
         config.start_ticks = _parse_int_env(
             "TICKGEN_START_TICKS",

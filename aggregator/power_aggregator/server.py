@@ -8,7 +8,7 @@ from collections.abc import Coroutine
 from datetime import datetime, timezone
 from typing import Any
 
-from asyncua import Node, Server, ua
+from asyncua import Client, Node, Server, ua
 
 from .clients import SourceClient, TickGenClient
 from .config import AggregatorConfig
@@ -16,6 +16,13 @@ from .constants import APPLICATION_URI, NAMESPACE_URI, SOFTWARE_VERSION
 from .model import PowerTotals
 
 logger = logging.getLogger(__name__)
+
+DISCOVERY_INTERVAL_SECONDS = 5.0
+IGNORED_APPLICATION_URIS = {
+    APPLICATION_URI,
+    "urn:AdaptiveEnergySystem:Discovery",
+    "urn:AdaptiveEnergySystem:TickGen",
+}
 
 
 class PowerAggregatorServer:
@@ -30,6 +37,7 @@ class PowerAggregatorServer:
         self._tickgen_connected = False
         self._stopped = asyncio.Event()
         self._tasks: set[asyncio.Task[None]] = set()
+        self._source_tasks: dict[str, asyncio.Task[None]] = {}
         self._started = False
         self._sync_started = False
 
@@ -120,14 +128,37 @@ class PowerAggregatorServer:
             return
         self._sync_started = True
         for url in self.config.source_urls:
-            source = SourceClient(url, self._on_source_values, self._on_source_removed)
-            self._spawn(source.run(), f"source-{url}")
+            self._ensure_source(url)
+        if self.config.lds_url:
+            self._spawn(self._discover_sources(), "discovery")
         tickgen = TickGenClient(
             self.config.tickgen_url,
             self._on_tick,
             self._set_tickgen_connected,
         )
         self._spawn(tickgen.run(), "tickgen")
+
+    def _ensure_source(self, url: str) -> None:
+        if url in self._source_tasks:
+            return
+        source = SourceClient(url, self._on_source_values, self._on_source_removed)
+        self._source_tasks[url] = self._spawn(source.run(), f"source-{url}")
+
+    async def _discover_sources(self) -> None:
+        while True:
+            try:
+                client = Client(self.config.lds_url)
+                servers = await client.connect_and_find_servers()
+                for description in servers:
+                    if description.ApplicationUri in IGNORED_APPLICATION_URIS:
+                        continue
+                    for url in description.DiscoveryUrls or []:
+                        self._ensure_source(url)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001 - the LDS may not be ready yet
+                logger.warning("LDS lookup failed (%s); retrying", error)
+            await asyncio.sleep(DISCOVERY_INTERVAL_SECONDS)
 
     async def stop(self) -> None:
         self._stopped.set()
@@ -138,6 +169,7 @@ class PowerAggregatorServer:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
+        self._source_tasks.clear()
         if self._started:
             await self.server.stop()
             self._started = False
@@ -203,10 +235,15 @@ class PowerAggregatorServer:
                 )
             )
 
-    def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
+    def _spawn(
+        self,
+        coroutine: Coroutine[Any, Any, None],
+        name: str,
+    ) -> asyncio.Task[None]:
         task = asyncio.create_task(coroutine, name=f"power-aggregator-{name}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     def _node_id(self, identifier: str) -> ua.NodeId:
         return ua.NodeId(identifier, self.ns, ua.NodeIdType.String)

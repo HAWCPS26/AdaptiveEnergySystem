@@ -10,9 +10,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tickgen"))
 sys.path.insert(0, str(REPO_ROOT / "load" / "dl"))
+sys.path.insert(0, str(REPO_ROOT / "discovery"))
 
 from asyncua import Client, ua
 from deferrable_load import DeferrableLoadServer, LoadConfig
+from local_discovery import DiscoveryServer
 from power_aggregator import NAMESPACE_URI, AggregatorConfig, PowerAggregatorServer
 
 from tickgen import ServerConfig as TickGenConfig
@@ -51,6 +53,16 @@ async def call_load_method(
 
 class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
+        discovery_port = available_port()
+        self.discovery_url = endpoint(discovery_port, "Discovery")
+        self.discovery = DiscoveryServer(
+            "127.0.0.1",
+            discovery_port,
+            self.discovery_url,
+        )
+        await self.discovery.setup()
+        await self.discovery.start_server()
+
         tick_port = available_port()
         self.tick_url = endpoint(tick_port, "TickGen")
         self.tickgen = TickGenServer(
@@ -58,6 +70,7 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
                 host="127.0.0.1",
                 port=tick_port,
                 discovery_url=self.tick_url,
+                lds_url=self.discovery_url,
                 tick_interval=0.05,
                 start_time=START_TIME,
             )
@@ -67,14 +80,16 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
 
         self.loads: list[DeferrableLoadServer] = []
         self.load_urls: list[str] = []
-        for _ in range(2):
+        for index in range(2):
             port = available_port()
             url = endpoint(port, "DeferrableLoad")
             load = DeferrableLoadServer(
                 LoadConfig(
+                    application_uri=f"urn:AdaptiveEnergySystem:Washer{index + 1}",
                     host="127.0.0.1",
                     port=port,
                     discovery_url=url,
+                    lds_url=self.discovery_url,
                     tickgen_url=self.tick_url,
                 )
             )
@@ -92,7 +107,8 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
                 port=aggregate_port,
                 discovery_url=self.aggregate_url,
                 tickgen_url=self.tick_url,
-                source_urls=tuple(self.load_urls),
+                lds_url=self.discovery_url,
+                source_urls=(),
             )
         )
         await self.aggregator.setup()
@@ -123,6 +139,7 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
         for load in self.loads:
             await load.stop()
         await self.tickgen.stop()
+        await self.discovery.stop()
 
     async def read(self, name: str) -> object:
         node_id = ua.NodeId(

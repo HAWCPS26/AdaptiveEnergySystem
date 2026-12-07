@@ -22,6 +22,12 @@ x-tcl-app: &tcl-app
 
 services:
   # --- Core Simulation Infrastructure ---
+  discovery:
+    <<: *app
+    command: ["python", "/opt/discovery/main.py"]
+    ports:
+      - "4845:4845"
+
   tickgen:
     <<: *app
     build:
@@ -30,6 +36,8 @@ services:
     command: ["python", "/opt/tickgen/main.py"]
     ports:
       - "4840:4840"
+    depends_on:
+      - discovery
 
   dl:
     <<: *app
@@ -38,6 +46,7 @@ services:
       - "4842:4842"
     depends_on:
       - tickgen
+      - discovery
 
   aggregator:
     <<: *app
@@ -47,6 +56,7 @@ services:
     depends_on:
       - tickgen
       - dl
+      - discovery
 
   # --- TCL Heating Unit & Monitoring UI (load/tcl) ---
   tcl:
