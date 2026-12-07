@@ -3,8 +3,8 @@
 import asyncio
 import logging
 import os
-import signal
 
+from aes_opcua import EndpointConfig, run_service
 from local_discovery import DiscoveryServer
 
 
@@ -12,20 +12,15 @@ async def main() -> None:
     host = os.environ.get("DISCOVERY_HOST", "127.0.0.1")
     port = int(os.environ.get("DISCOVERY_PORT", "4845"))
     path = os.environ.get("DISCOVERY_ENDPOINT_PATH", "/AdaptiveEnergySystem/Discovery")
-    url = os.environ.get(
-        "DISCOVERY_URL",
-        f"opc.tcp://{host}:{port}{path}",
+    config = EndpointConfig(
+        host=host,
+        port=port,
+        endpoint_path=path,
+        discovery_url=os.environ.get("DISCOVERY_URL"),
     )
-    discovery = DiscoveryServer(host, port, url)
+    discovery = DiscoveryServer(config)
     await discovery.setup()
-
-    loop = asyncio.get_running_loop()
-    for signal_number in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(signal_number, discovery.request_stop)
-        except (NotImplementedError, RuntimeError):
-            pass
-    await discovery.run()
+    await run_service(discovery)
 
 
 if __name__ == "__main__":

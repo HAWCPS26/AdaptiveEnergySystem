@@ -12,6 +12,7 @@ sys.path.insert(0, str(REPO_ROOT / "tickgen"))
 sys.path.insert(0, str(REPO_ROOT / "load" / "dl"))
 sys.path.insert(0, str(REPO_ROOT / "discovery"))
 
+from aes_opcua import EndpointConfig
 from asyncua import Client, ua
 from deferrable_load import DeferrableLoadServer, LoadConfig
 from local_discovery import DiscoveryServer
@@ -56,9 +57,11 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
         discovery_port = available_port()
         self.discovery_url = endpoint(discovery_port, "Discovery")
         self.discovery = DiscoveryServer(
-            "127.0.0.1",
-            discovery_port,
-            self.discovery_url,
+            EndpointConfig(
+                host="127.0.0.1",
+                port=discovery_port,
+                discovery_url=self.discovery_url,
+            )
         )
         await self.discovery.setup()
         await self.discovery.start_server()
@@ -90,7 +93,6 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
                     port=port,
                     discovery_url=url,
                     lds_url=self.discovery_url,
-                    tickgen_url=self.tick_url,
                 )
             )
             await load.setup()
@@ -106,9 +108,7 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
                 host="127.0.0.1",
                 port=aggregate_port,
                 discovery_url=self.aggregate_url,
-                tickgen_url=self.tick_url,
                 lds_url=self.discovery_url,
-                source_urls=(),
             )
         )
         await self.aggregator.setup()

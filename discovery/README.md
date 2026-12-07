@@ -18,5 +18,6 @@ to the returned endpoints. The LDS does not proxy sessions or subscriptions.
 | `DISCOVERY_URL` | Derived from host, port, and path |
 | `DISCOVERY_LOG_LEVEL` | `INFO` |
 
-Set `LDS_URL` on application services to enable registration and discovery.
-Leaving it unset keeps their standalone behavior.
+`LDS_URL` defaults to the local discovery endpoint on application services.
+They register themselves and resolve remote services by application URI instead
+of using service-specific remote URL settings.

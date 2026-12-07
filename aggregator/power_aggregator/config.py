@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from .constants import DEFAULT_ENDPOINT_PATH, DEFAULT_SOURCE_URL, DEFAULT_TICKGEN_URL
+from aes_opcua import DEFAULT_LDS_URL, EndpointConfig
+
+from .constants import DEFAULT_ENDPOINT_PATH
 
 
 class ConfigurationError(ValueError):
@@ -13,14 +15,9 @@ class ConfigurationError(ValueError):
 
 
 @dataclass(slots=True)
-class AggregatorConfig:
-    host: str = "127.0.0.1"
+class AggregatorConfig(EndpointConfig):
     port: int = 4844
     endpoint_path: str = DEFAULT_ENDPOINT_PATH
-    discovery_url: str | None = None
-    tickgen_url: str = DEFAULT_TICKGEN_URL
-    lds_url: str | None = None
-    source_urls: tuple[str, ...] = (DEFAULT_SOURCE_URL,)
 
     @classmethod
     def from_env(cls) -> AggregatorConfig:
@@ -33,23 +30,10 @@ class AggregatorConfig:
         )
         if "AGGREGATOR_DISCOVERY_URL" in os.environ:
             config.discovery_url = os.environ["AGGREGATOR_DISCOVERY_URL"]
-        config.tickgen_url = os.environ.get("TICKGEN_URL", config.tickgen_url)
-        if "LDS_URL" in os.environ:
-            config.lds_url = os.environ["LDS_URL"]
-        if "AGGREGATOR_SOURCE_URLS" in os.environ:
-            config.source_urls = tuple(
-                url.strip()
-                for url in os.environ["AGGREGATOR_SOURCE_URLS"].split(",")
-                if url.strip()
-            )
+        config.lds_url = os.environ.get("LDS_URL", DEFAULT_LDS_URL)
         if not config.endpoint_path.startswith("/"):
             raise ConfigurationError("AGGREGATOR_ENDPOINT_PATH must start with '/'")
         return config
-
-    def endpoint_url(self) -> str:
-        if self.discovery_url is not None:
-            return self.discovery_url
-        return f"opc.tcp://{self.host}:{self.port}{self.endpoint_path}"
 
 
 def _parse_port(value: str | None, default: int) -> int:

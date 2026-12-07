@@ -2,60 +2,34 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
 
-from asyncua import Node, Server, ua
+from aes_opcua import OpcUaService, TickGenClient
+from asyncua import Node, ua
 
 from .config import LoadConfig
-from .constants import NAMESPACE_URI, SOFTWARE_VERSION
+from .constants import SOFTWARE_VERSION
 from .model import DeferrableLoad, LoadError, LoadSnapshot
-from .tick_client import TickGenClient
 
 logger = logging.getLogger(__name__)
 
 
-class DeferrableLoadServer:
+class DeferrableLoadServer(OpcUaService):
     """AsyncUA server with the washing machine's original external API."""
 
+    SERVER_NAME = "Adaptive Energy System Washing Machine"
+    PRODUCT_NAME = "DeferrableLoad"
+    SOFTWARE_VERSION = SOFTWARE_VERSION
+
     def __init__(self, config: LoadConfig) -> None:
-        self.config = config
+        super().__init__(config)
+        self.APPLICATION_URI = config.application_uri
         self.load = DeferrableLoad()
-        self.server = Server()
-        self.ns = 0
-        self.nodes: dict[str, ua.NodeId] = {}
-        self.variables: dict[str, Node] = {}
-        self._stopped = asyncio.Event()
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._started = False
         self._sync_started = False
 
-    async def setup(self) -> None:
-        """Initialize the endpoint and address space without opening a listener."""
-        await self.server.init()
-        await self.server.set_application_uri(self.config.application_uri)
-        self.server.product_uri = self.config.application_uri
-        self.server.set_server_name("Adaptive Energy System Washing Machine")
-        self.server.application_type = ua.ApplicationType.Server
-        await self.server.set_build_info(
-            self.config.application_uri,
-            "Adaptive Energy System",
-            "DeferrableLoad",
-            SOFTWARE_VERSION,
-            "1",
-            datetime.now(timezone.utc),
-        )
-        self.server.set_endpoint(self.config.endpoint_url())
-        self.server.socket_address = (self.config.host, self.config.port)
-        self.server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
-        self.server.set_identity_tokens([ua.AnonymousIdentityToken])
-        self.server.set_match_discovery_endpoint_url(False)
-        self.server.set_match_discovery_client_ip(False)
-
-        self.ns = await self.server.register_namespace(NAMESPACE_URI)
+    async def setup_address_space(self) -> None:
         object_id = self._node_id("DeferrableLoad")
         self.nodes["Object"] = object_id
         load_object = await self.server.nodes.objects.add_object(
@@ -65,73 +39,23 @@ class DeferrableLoadServer:
         await self._add_variables(load_object)
         await self._add_methods(load_object)
 
-    async def start_server(self) -> None:
-        """Open the OPC UA listener."""
-        if self._started:
-            return
-        await self.server.start()
-        # asyncua lowercases this ID; retain the ID advertised by async-opcua.
-        for endpoint in self.server.iserver.endpoints:
-            for token in endpoint.UserIdentityTokens:
-                if token.TokenType == ua.UserTokenType.Anonymous:
-                    token.PolicyId = "ANONYMOUS"
-        self._started = True
-        if self.config.lds_url:
-            self._spawn(self._register_to_discovery(), "discovery-registration")
-        logger.info("Washing machine OPC UA endpoint: %s", self.config.endpoint_url())
-
-    async def _register_to_discovery(self) -> None:
-        while not self._stopped.is_set():
-            try:
-                await self.server.register_to_discovery(self.config.lds_url, period=30)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:  # noqa: BLE001 - the LDS may not be ready yet
-                logger.warning("LDS registration failed (%s); retrying", error)
-                await asyncio.sleep(1.0)
-            else:
-                logger.info("Registered washing machine with %s", self.config.lds_url)
-                return
-
     def start_sync(self) -> None:
-        """Follow TickGen and advance the appliance on each tick."""
+        """Discover TickGen and advance the appliance on each tick."""
         if self._sync_started:
             return
         self._sync_started = True
         client = TickGenClient(
-            self.config.tickgen_url,
-            self._on_tick,
-            self._set_tickgen_connected,
+            lds_url=self.config.lds_url,
+            on_tick=self._on_tick,
+            on_connection_change=self._set_tickgen_connected,
+            client_name="Washing Machine TickGen Client",
+            client_application_uri="urn:AdaptiveEnergySystem:WashingMachine:TickGenClient",
         )
         self._spawn(client.run(), "tickgen-sync")
 
     async def stop(self) -> None:
-        """Stop TickGen synchronization and close all OPC UA sessions."""
-        self._stopped.set()
-        current = asyncio.current_task()
-        tasks = [task for task in self._tasks if task is not current]
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self._tasks.clear()
-        if self._started:
-            await self.server.stop()
-            self._started = False
+        await super().stop()
         self._sync_started = False
-
-    def request_stop(self) -> None:
-        """Ask run() to return; suitable for a signal handler."""
-        self._stopped.set()
-
-    async def run(self) -> None:
-        """Run until stop() is called or a process signal is received."""
-        if not self._started:
-            await self.start_server()
-        try:
-            await self._stopped.wait()
-        finally:
-            await self.stop()
 
     async def _add_variables(self, parent: Node) -> None:
         snapshot = self.load.snapshot()
@@ -259,20 +183,7 @@ class DeferrableLoadServer:
                 "Whether the appliance is connected to TickGen",
             ),
         )
-        for name, value, variant_type, data_type, description in variable_specs:
-            node_id = self._node_id(f"DeferrableLoad.{name}")
-            variable = await parent.add_variable(
-                node_id,
-                self._qualified_name(name),
-                ua.Variant(value, variant_type),
-                datatype=ua.NodeId(data_type),
-            )
-            await variable.write_attribute(
-                ua.AttributeIds.Description,
-                ua.DataValue(ua.Variant(ua.LocalizedText(description))),
-            )
-            self.nodes[name] = node_id
-            self.variables[name] = variable
+        await self.add_variables(parent, "DeferrableLoad", variable_specs)
 
         await self.variables["Scale"].set_writable()
         status, _ = self.server.iserver.aspace.add_datachange_callback(
@@ -394,7 +305,7 @@ class DeferrableLoadServer:
         self.load.set_tickgen_connected(connected)
         await self._publish_snapshot()
 
-    async def _on_tick(self, now: datetime, tick_minutes: int) -> None:
+    async def _on_tick(self, tick: int, now: datetime, tick_minutes: int) -> None:
         before = self.load.snapshot()
         self.load.on_tick(now, tick_minutes)
         after = self.load.snapshot()
@@ -407,9 +318,10 @@ class DeferrableLoadServer:
                 after.progress_percent,
             )
         logger.info(
-            "Washing machine tick: state=%s phase=%s progress=%.1f%% "
+            "Washing machine tick %s: state=%s phase=%s progress=%.1f%% "
             "power=%.3f kW expected_power=%.3f kW energy=%.4f kWh "
             "simulation_time=%s",
+            tick,
             after.state.value,
             after.phase,
             after.progress_percent,
@@ -480,17 +392,6 @@ class DeferrableLoadServer:
                 SourceTimestamp=now,
             )
             await self.variables[name].write_value(data_value)
-
-    def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
-        task = asyncio.create_task(coroutine, name=f"deferrable-load-{name}")
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    def _node_id(self, identifier: str) -> ua.NodeId:
-        return ua.NodeId(identifier, self.ns, ua.NodeIdType.String)
-
-    def _qualified_name(self, name: str) -> ua.QualifiedName:
-        return ua.QualifiedName(name, self.ns)
 
 
 def _has_argument_type(

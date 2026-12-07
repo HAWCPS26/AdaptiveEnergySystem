@@ -3,6 +3,7 @@
 import socket
 import unittest
 
+from aes_opcua import EndpointConfig
 from asyncua import Client, Server
 from local_discovery import APPLICATION_URI, DiscoveryServer
 
@@ -13,7 +14,9 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         url = f"opc.tcp://127.0.0.1:{port}/AdaptiveEnergySystem/Discovery"
-        discovery = DiscoveryServer("127.0.0.1", port, url)
+        discovery = DiscoveryServer(
+            EndpointConfig(host="127.0.0.1", port=port, discovery_url=url)
+        )
         await discovery.setup()
         await discovery.start_server()
         application = Server()

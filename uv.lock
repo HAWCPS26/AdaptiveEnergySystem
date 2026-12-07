@@ -11,11 +11,23 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "aes-opcua",
     "deferrable-load",
     "local-discovery-server",
     "power-aggregator",
     "tickgen",
 ]
+
+[[package]]
+name = "aes-opcua"
+version = "0.1.0"
+source = { editable = "framework" }
+dependencies = [
+    { name = "asyncua" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "asyncua", specifier = "==2.1.0" }]
 
 [[package]]
 name = "aiosqlite"
@@ -249,11 +261,15 @@ name = "deferrable-load"
 version = "0.1.0"
 source = { editable = "load/dl" }
 dependencies = [
+    { name = "aes-opcua" },
     { name = "asyncua" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "asyncua", specifier = "==2.1.0" }]
+requires-dist = [
+    { name = "aes-opcua", editable = "framework" },
+    { name = "asyncua", specifier = "==2.1.0" },
+]
 
 [[package]]
 name = "exceptiongroup"
@@ -281,22 +297,30 @@ name = "local-discovery-server"
 version = "0.1.0"
 source = { editable = "discovery" }
 dependencies = [
+    { name = "aes-opcua" },
     { name = "asyncua" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "asyncua", specifier = "==2.1.0" }]
+requires-dist = [
+    { name = "aes-opcua", editable = "framework" },
+    { name = "asyncua", specifier = "==2.1.0" },
+]
 
 [[package]]
 name = "power-aggregator"
 version = "0.1.0"
 source = { editable = "aggregator" }
 dependencies = [
+    { name = "aes-opcua" },
     { name = "asyncua" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "asyncua", specifier = "==2.1.0" }]
+requires-dist = [
+    { name = "aes-opcua", editable = "framework" },
+    { name = "asyncua", specifier = "==2.1.0" },
+]
 
 [[package]]
 name = "pycparser"
@@ -389,11 +413,15 @@ name = "tickgen"
 version = "0.1.0"
 source = { editable = "tickgen" }
 dependencies = [
+    { name = "aes-opcua" },
     { name = "asyncua" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "asyncua", specifier = "==2.1.0" }]
+requires-dist = [
+    { name = "aes-opcua", editable = "framework" },
+    { name = "asyncua", specifier = "==2.1.0" },
+]
 
 [[package]]
 name = "typing-extensions"

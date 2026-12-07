@@ -7,11 +7,14 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-TICKGEN_ROOT = Path(__file__).resolve().parents[3] / "tickgen"
-sys.path.insert(0, str(TICKGEN_ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO_ROOT / "tickgen"))
+sys.path.insert(0, str(REPO_ROOT / "discovery"))
 
+from aes_opcua import EndpointConfig
 from asyncua import Client, ua
 from deferrable_load import NAMESPACE_URI, DeferrableLoadServer, LoadConfig
+from local_discovery import DiscoveryServer
 
 from tickgen import ServerConfig as TickGenConfig
 from tickgen import TickGenServer
@@ -41,6 +44,20 @@ async def call_method(
 
 class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
+        discovery_port = available_port()
+        self.discovery_url = (
+            f"opc.tcp://127.0.0.1:{discovery_port}/AdaptiveEnergySystem/Discovery"
+        )
+        self.discovery = DiscoveryServer(
+            EndpointConfig(
+                host="127.0.0.1",
+                port=discovery_port,
+                discovery_url=self.discovery_url,
+            )
+        )
+        await self.discovery.setup()
+        await self.discovery.start_server()
+
         tick_port = available_port()
         load_port = available_port()
         self.tick_url = f"opc.tcp://127.0.0.1:{tick_port}/AdaptiveEnergySystem/TickGen"
@@ -52,6 +69,7 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 host="127.0.0.1",
                 port=tick_port,
                 discovery_url=self.tick_url,
+                lds_url=self.discovery_url,
                 tick_interval=0.05,
                 start_time=START_TIME,
             )
@@ -64,7 +82,7 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 host="127.0.0.1",
                 port=load_port,
                 discovery_url=self.load_url,
-                tickgen_url=self.tick_url,
+                lds_url=self.discovery_url,
             )
         )
         await self.load.setup()
@@ -84,6 +102,7 @@ class OpcUaCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         await self.client.disconnect()
         await self.load.stop()
         await self.tickgen.stop()
+        await self.discovery.stop()
 
     def node_id(self, name: str) -> ua.NodeId:
         return ua.NodeId(f"DeferrableLoad.{name}", self.ns, ua.NodeIdType.String)

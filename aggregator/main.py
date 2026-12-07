@@ -3,8 +3,8 @@
 import asyncio
 import logging
 import os
-import signal
 
+from aes_opcua import run_service
 from power_aggregator import AggregatorConfig, PowerAggregatorServer
 
 logger = logging.getLogger(__name__)
@@ -16,15 +16,8 @@ async def main() -> None:
     await aggregator.setup()
     aggregator.start_sync()
 
-    loop = asyncio.get_running_loop()
-    for signal_number in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(signal_number, aggregator.request_stop)
-        except (NotImplementedError, RuntimeError):
-            pass
-
     logger.info("Power aggregator OPC UA endpoint: %s", config.endpoint_url())
-    await aggregator.run()
+    await run_service(aggregator)
 
 
 if __name__ == "__main__":

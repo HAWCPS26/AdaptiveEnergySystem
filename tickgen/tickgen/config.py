@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from aes_opcua import DEFAULT_LDS_URL, EndpointConfig
+
 from .constants import DEFAULT_ENDPOINT_PATH, UINT64_MAX
 from .time_utils import as_utc
 
@@ -17,12 +19,9 @@ class ConfigurationError(ValueError):
 
 
 @dataclass(slots=True)
-class ServerConfig:
-    host: str = "127.0.0.1"
+class ServerConfig(EndpointConfig):
     port: int = 4840
     endpoint_path: str = DEFAULT_ENDPOINT_PATH
-    discovery_url: str | None = None
-    lds_url: str | None = None
     pki_dir: Path = Path("./pki")
     tick_interval: float = 10.0
     start_time: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -41,8 +40,7 @@ class ServerConfig:
         )
         if "TICKGEN_DISCOVERY_URL" in os.environ:
             config.discovery_url = os.environ["TICKGEN_DISCOVERY_URL"]
-        if "LDS_URL" in os.environ:
-            config.lds_url = os.environ["LDS_URL"]
+        config.lds_url = os.environ.get("LDS_URL", DEFAULT_LDS_URL)
         config.pki_dir = Path(os.environ.get("TICKGEN_PKI_DIR", config.pki_dir))
         config.start_ticks = _parse_int_env(
             "TICKGEN_START_TICKS",
@@ -76,11 +74,6 @@ class ServerConfig:
         if not config.endpoint_path.startswith("/"):
             raise ConfigurationError("TICKGEN_ENDPOINT_PATH must start with '/'")
         return config
-
-    def endpoint_url(self) -> str:
-        if self.discovery_url is not None:
-            return self.discovery_url
-        return f"opc.tcp://{self.host}:{self.port}{self.endpoint_path}"
 
 
 def _parse_int_env(name: str, default: int, maximum: int) -> int:
