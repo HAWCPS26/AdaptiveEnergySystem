@@ -39,6 +39,15 @@ services:
     depends_on:
       - tickgen
 
+  aggregator:
+    <<: *app
+    command: ["python", "/opt/aggregator/main.py"]
+    ports:
+      - "4844:4844"
+    depends_on:
+      - tickgen
+      - dl
+
   # --- TCL Heating Unit & Monitoring UI (load/tcl) ---
   tcl:
     <<: *tcl-app
