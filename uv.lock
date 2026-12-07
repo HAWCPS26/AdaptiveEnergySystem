@@ -4,14 +4,15 @@ requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.11' and python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.11' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.11' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.11' and platform_python_implementation != 'PyPy'",
     "python_full_version < '3.11' and platform_python_implementation == 'PyPy'",
 ]
 
 [manifest]
 members = [
     "deferrable-load",
+    "power-aggregator",
     "tickgen",
 ]
 
@@ -273,6 +274,17 @@ sdist = { url = "https://files.pythonhosted.org/packages/7b/f2/49de8a3ad60ecb574
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl", hash = "sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7", size = 69750, upload-time = "2026-12-04T01:41:55.252Z" },
 ]
+
+[[package]]
+name = "power-aggregator"
+version = "0.1.0"
+source = { editable = "aggregator" }
+dependencies = [
+    { name = "asyncua" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "asyncua", specifier = "==2.1.0" }]
 
 [[package]]
 name = "pycparser"

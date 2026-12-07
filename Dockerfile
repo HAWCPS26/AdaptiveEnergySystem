@@ -6,10 +6,12 @@ COPY tickgen/pyproject.toml tickgen/main.py tickgen/README.md /opt/tickgen/
 COPY tickgen/tickgen /opt/tickgen/tickgen
 COPY load/dl/pyproject.toml load/dl/main.py load/dl/README.md /opt/load/dl/
 COPY load/dl/deferrable_load /opt/load/dl/deferrable_load
+COPY aggregator/pyproject.toml aggregator/main.py aggregator/README.md /opt/aggregator/
+COPY aggregator/power_aggregator /opt/aggregator/power_aggregator
 WORKDIR /opt
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
-RUN uv sync --locked --package tickgen --package deferrable-load \
-    && chmod -R a+rX /opt/tickgen /opt/load/dl
+RUN uv sync --locked --package tickgen --package deferrable-load --package power-aggregator \
+    && chmod -R a+rX /opt/tickgen /opt/load/dl /opt/aggregator
 ENV PATH="/opt/venv/bin:${PATH}"
 USER sim
 WORKDIR /home/sim
