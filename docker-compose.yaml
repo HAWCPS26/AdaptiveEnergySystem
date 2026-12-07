@@ -1,5 +1,5 @@
 # Trick to avoid re-builds
-# Shared application template (used by tickgen, dl, example_subscriber)
+# Shared application template
 x-app: &app
   image: adaptive-energy-system:latest
   env_file:
@@ -8,7 +8,7 @@ x-app: &app
     - powergrid
 
 # ==============================================================================
-# TCL (Thermostatically Controlled Load) Template — Isolated from Rust Workspace
+# TCL (Thermostatically Controlled Load) Template
 # Other device teams can copy this pattern for standalone Python/custom services.
 # ==============================================================================
 x-tcl-app: &tcl-app
@@ -36,12 +36,6 @@ services:
     command: ["python", "/opt/load/dl/main.py"]
     ports:
       - "4842:4842"
-    depends_on:
-      - tickgen
-
-  example_subscriber:
-    <<: *app
-    command: ["/usr/local/bin/example_subscriber"]
     depends_on:
       - tickgen
 
