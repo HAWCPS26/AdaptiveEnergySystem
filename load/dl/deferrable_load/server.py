@@ -11,7 +11,7 @@ from typing import Any
 from asyncua import Node, Server, ua
 
 from .config import LoadConfig
-from .constants import APPLICATION_URI, NAMESPACE_URI, SOFTWARE_VERSION
+from .constants import NAMESPACE_URI, SOFTWARE_VERSION
 from .model import DeferrableLoad, LoadError, LoadSnapshot
 from .tick_client import TickGenClient
 
@@ -36,12 +36,12 @@ class DeferrableLoadServer:
     async def setup(self) -> None:
         """Initialize the endpoint and address space without opening a listener."""
         await self.server.init()
-        await self.server.set_application_uri(APPLICATION_URI)
-        self.server.product_uri = APPLICATION_URI
+        await self.server.set_application_uri(self.config.application_uri)
+        self.server.product_uri = self.config.application_uri
         self.server.set_server_name("Adaptive Energy System Washing Machine")
         self.server.application_type = ua.ApplicationType.Server
         await self.server.set_build_info(
-            APPLICATION_URI,
+            self.config.application_uri,
             "Adaptive Energy System",
             "DeferrableLoad",
             SOFTWARE_VERSION,
@@ -76,7 +76,22 @@ class DeferrableLoadServer:
                 if token.TokenType == ua.UserTokenType.Anonymous:
                     token.PolicyId = "ANONYMOUS"
         self._started = True
+        if self.config.lds_url:
+            self._spawn(self._register_to_discovery(), "discovery-registration")
         logger.info("Washing machine OPC UA endpoint: %s", self.config.endpoint_url())
+
+    async def _register_to_discovery(self) -> None:
+        while not self._stopped.is_set():
+            try:
+                await self.server.register_to_discovery(self.config.lds_url, period=30)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001 - the LDS may not be ready yet
+                logger.warning("LDS registration failed (%s); retrying", error)
+                await asyncio.sleep(1.0)
+            else:
+                logger.info("Registered washing machine with %s", self.config.lds_url)
+                return
 
     def start_sync(self) -> None:
         """Follow TickGen and advance the appliance on each tick."""

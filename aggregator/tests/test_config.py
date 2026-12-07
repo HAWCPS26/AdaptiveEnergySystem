@@ -16,6 +16,7 @@ class AggregatorConfigTests(unittest.TestCase):
             "AGGREGATOR_DISCOVERY_URL": "opc.tcp://aggregator:4844/custom/aggregate",
             "AGGREGATOR_SOURCE_URLS": "opc.tcp://one:4842/load, opc.tcp://two:4842/load",
             "TICKGEN_URL": "opc.tcp://tickgen:4840/custom/ticks",
+            "LDS_URL": "opc.tcp://discovery:4845/AdaptiveEnergySystem/Discovery",
         }
         with patch.dict(os.environ, environment, clear=True):
             config = AggregatorConfig.from_env()
@@ -27,6 +28,7 @@ class AggregatorConfigTests(unittest.TestCase):
             ("opc.tcp://one:4842/load", "opc.tcp://two:4842/load"),
         )
         self.assertEqual(config.tickgen_url, environment["TICKGEN_URL"])
+        self.assertEqual(config.lds_url, environment["LDS_URL"])
         self.assertEqual(config.endpoint_url(), environment["AGGREGATOR_DISCOVERY_URL"])
 
     def test_allows_an_empty_source_list_and_validates_settings(self) -> None:

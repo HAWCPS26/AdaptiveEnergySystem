@@ -12,6 +12,7 @@ resolution-markers = [
 [manifest]
 members = [
     "deferrable-load",
+    "local-discovery-server",
     "power-aggregator",
     "tickgen",
 ]
@@ -274,6 +275,17 @@ sdist = { url = "https://files.pythonhosted.org/packages/7b/f2/49de8a3ad60ecb574
 wheels = [
     { url = "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl", hash = "sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7", size = 69750, upload-time = "2026-12-04T01:41:55.252Z" },
 ]
+
+[[package]]
+name = "local-discovery-server"
+version = "0.1.0"
+source = { editable = "discovery" }
+dependencies = [
+    { name = "asyncua" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "asyncua", specifier = "==2.1.0" }]
 
 [[package]]
 name = "power-aggregator"

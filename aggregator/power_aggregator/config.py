@@ -19,6 +19,7 @@ class AggregatorConfig:
     endpoint_path: str = DEFAULT_ENDPOINT_PATH
     discovery_url: str | None = None
     tickgen_url: str = DEFAULT_TICKGEN_URL
+    lds_url: str | None = None
     source_urls: tuple[str, ...] = (DEFAULT_SOURCE_URL,)
 
     @classmethod
@@ -33,6 +34,8 @@ class AggregatorConfig:
         if "AGGREGATOR_DISCOVERY_URL" in os.environ:
             config.discovery_url = os.environ["AGGREGATOR_DISCOVERY_URL"]
         config.tickgen_url = os.environ.get("TICKGEN_URL", config.tickgen_url)
+        if "LDS_URL" in os.environ:
+            config.lds_url = os.environ["LDS_URL"]
         if "AGGREGATOR_SOURCE_URLS" in os.environ:
             config.source_urls = tuple(
                 url.strip()

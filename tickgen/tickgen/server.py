@@ -86,6 +86,8 @@ class TickGenServer:
                 if token.TokenType == ua.UserTokenType.Anonymous:
                     token.PolicyId = "ANONYMOUS"
         self._started = True
+        if self.config.lds_url:
+            self._spawn(self._register_to_discovery(), "discovery-registration")
         self._spawn(self._ticker(), "ticker")
         self._spawn(self._elapsed_sampler(), "elapsed-time sampler")
         logger.info("TickGen OPC UA endpoint: %s", self.config.endpoint_url())
@@ -116,6 +118,19 @@ class TickGenServer:
             await self._stopped.wait()
         finally:
             await self.stop()
+
+    async def _register_to_discovery(self) -> None:
+        while not self._stopped.is_set():
+            try:
+                await self.server.register_to_discovery(self.config.lds_url, period=30)
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001 - the LDS may not be ready yet
+                logger.warning("LDS registration failed (%s); retrying", error)
+                await asyncio.sleep(1.0)
+            else:
+                logger.info("Registered TickGen with %s", self.config.lds_url)
+                return
 
     def start_after(self, ticks: int, delay: float) -> None:
         """Start a finite run after a wall-clock delay."""

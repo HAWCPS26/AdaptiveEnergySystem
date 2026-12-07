@@ -22,9 +22,10 @@ uv run --locked --package deferrable-load main.py
 
 The endpoint defaults to
 `opc.tcp://127.0.0.1:4842/AdaptiveEnergySystem/DeferrableLoad`. Configuration
-uses the existing `DL_HOST`, `DL_PORT`, `DL_ENDPOINT_PATH`,
-`DL_DISCOVERY_URL`, `DL_PKI_DIR`, `DL_CLIENT_PKI_DIR`, and `TICKGEN_URL`
-environment variables. `DL_LOG_LEVEL` controls logging.
+uses `DL_APPLICATION_URI`, `DL_HOST`, `DL_PORT`, `DL_ENDPOINT_PATH`,
+`DL_DISCOVERY_URL`, `DL_PKI_DIR`, `DL_CLIENT_PKI_DIR`, `TICKGEN_URL`, and
+`LDS_URL` environment variables. Set a unique application URI for each appliance
+when using discovery. `DL_LOG_LEVEL` controls logging.
 
 ## Cycle model
 
