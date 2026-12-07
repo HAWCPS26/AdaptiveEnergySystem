@@ -65,6 +65,7 @@ Object `DeferrableLoad`:
 | `ProgressPercent` | `Double` | 0 to 100 |
 | `Power` | `Double` | Average power over the latest tick, in kW |
 | `ExpectedPower` | `Double` | Expected average power over the next tick in kW, assuming the cycle and TickGen duration remain unchanged |
+| `Scale` | `Int32` | Writable integer multiplier applied to `Power` and `ExpectedPower`; defaults to 1 |
 | `EnergyDeliveredKwh` | `Double` | Energy consumed by the current or last cycle |
 | `CycleEnergyKwh` | `Double` | Nominal energy of a complete cycle |
 | `SimulationTime` | `DateTime` | Last processed simulation time |
