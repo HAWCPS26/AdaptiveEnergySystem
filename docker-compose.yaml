@@ -27,13 +27,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["uv", "run", "--locked", "--no-project", "/opt/tickgen/main.py"]
+    command: ["python", "/opt/tickgen/main.py"]
     ports:
       - "4840:4840"
 
   dl:
     <<: *app
-    command: ["uv", "run", "--locked", "--no-project", "/opt/dl/main.py"]
+    command: ["python", "/opt/load/dl/main.py"]
     ports:
       - "4842:4842"
     depends_on:

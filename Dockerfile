@@ -9,15 +9,16 @@ FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /usr/local/bin/
 RUN useradd --create-home sim
 COPY --from=builder /app/target/release/example_subscriber /usr/local/bin/example_subscriber
-COPY tickgen/main.py tickgen/main.py.lock /opt/tickgen/
+COPY pyproject.toml uv.lock /opt/
+COPY tickgen/pyproject.toml tickgen/main.py tickgen/README.md /opt/tickgen/
 COPY tickgen/tickgen /opt/tickgen/tickgen
-COPY load/dl/main.py load/dl/main.py.lock /opt/dl/
-COPY load/dl/deferrable_load /opt/dl/deferrable_load
-ENV UV_CACHE_DIR=/opt/uv-cache
-RUN uv sync --locked --script /opt/tickgen/main.py \
-    && uv sync --locked --script /opt/dl/main.py \
-    && chmod -R a+rX /opt/tickgen /opt/dl \
-    && chown -R sim:sim /opt/uv-cache
+COPY load/dl/pyproject.toml load/dl/main.py load/dl/README.md /opt/load/dl/
+COPY load/dl/deferrable_load /opt/load/dl/deferrable_load
+WORKDIR /opt
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+RUN uv sync --locked --package tickgen --package deferrable-load \
+    && chmod -R a+rX /opt/tickgen /opt/load/dl
+ENV PATH="/opt/venv/bin:${PATH}"
 USER sim
 WORKDIR /home/sim
-CMD ["uv", "run", "--locked", "--no-project", "/opt/tickgen/main.py"]
+CMD ["python", "/opt/tickgen/main.py"]
