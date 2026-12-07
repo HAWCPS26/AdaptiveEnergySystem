@@ -17,7 +17,7 @@ There is no automatic start. If no EMS calls `Start`, the machine stays `Idle`.
 ## Running
 
 ```sh
-uv run --locked --no-project main.py
+uv run --locked --package deferrable-load main.py
 ```
 
 The endpoint defaults to

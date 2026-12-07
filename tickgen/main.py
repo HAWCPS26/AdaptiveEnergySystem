@@ -1,10 +1,4 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = [
-#   "asyncua==2.1.0",
-# ]
-# ///
-"""Run TickGen with dependencies supplied by uv's PEP 723 support."""
+"""Run TickGen as part of the Adaptive Energy System workspace."""
 
 import asyncio
 import logging
