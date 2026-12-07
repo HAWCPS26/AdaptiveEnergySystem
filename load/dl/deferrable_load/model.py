@@ -9,6 +9,7 @@ from enum import Enum, auto
 from . import profile
 
 COMPLETION_EPSILON_MINUTES = 1e-6
+DEFAULT_TICK_MINUTES = 15.0
 
 
 class LoadState(str, Enum):
@@ -46,6 +47,7 @@ class LoadSnapshot:
     cycle_remaining_minutes: float
     progress_percent: float
     current_power_kw: float
+    expected_power_kw: float
     energy_delivered_kwh: float
     cycle_energy_kwh: float
     simulation_time: datetime | None
@@ -65,6 +67,7 @@ class DeferrableLoad:
         self._cycle_elapsed_minutes = 0.0
         self._energy_delivered_kwh = 0.0
         self._current_power_kw = 0.0
+        self._tick_minutes = DEFAULT_TICK_MINUTES
         self._last_phase = profile.PHASES[0].name
         self._completed_at: datetime | None = None
         self._deadline_met = False
@@ -102,6 +105,7 @@ class DeferrableLoad:
                 100.0,
             ),
             current_power_kw=self._current_power_kw,
+            expected_power_kw=self._expected_power_kw(),
             energy_delivered_kwh=self._energy_delivered_kwh,
             cycle_energy_kwh=profile.cycle_energy_kwh(),
             simulation_time=self._last_simulation_time,
@@ -165,6 +169,7 @@ class DeferrableLoad:
         """Advance the appliance by one simulation tick."""
         now = _as_utc(now)
         self._last_simulation_time = now
+        self._tick_minutes = float(tick_minutes)
         if self._state != LoadState.RUNNING:
             self._current_power_kw = 0.0
             return
@@ -190,6 +195,12 @@ class DeferrableLoad:
             self._current_power_kw = 0.0
             self._completed_at = now + timedelta(seconds=round(advance * 60.0))
             self._refresh_deadline_met()
+
+    def _expected_power_kw(self) -> float:
+        if self._state != LoadState.RUNNING:
+            return 0.0
+        next_tick = profile.tick(self._cycle_elapsed_minutes, self._tick_minutes)
+        return next_tick.average_power_kw
 
     def _refresh_deadline_met(self) -> None:
         self._deadline_met = (
