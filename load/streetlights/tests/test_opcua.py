@@ -13,16 +13,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "discovery"))
 
-from aes_opcua import EndpointConfig, find_server_url
+from aes_opcua import NAMESPACE_URI, EndpointConfig, find_server_url
 from asyncua import Client, ua
 from local_discovery import DiscoveryServer
 
 from src.config import StreetlightsConfig
-from src.constants import APPLICATION_URI, NAMESPACE_URI
 from src.digital_twin import StreetlightsDigitalTwin
 from src.simulation import Season, StreetlightsSimulation
 
 START_TIME = datetime(2026, 1, 1, 18, 0, tzinfo=timezone.utc)
+APPLICATION_URI = "urn:AdaptiveEnergySystem:StreetlightsTest"
 
 
 def available_port() -> int:
@@ -57,9 +57,10 @@ class StreetlightsOpcUaTests(unittest.IsolatedAsyncioTestCase):
                 port=port,
                 discovery_url=self.url,
                 lds_url=self.discovery_url,
-                nominal_power_kw=0.2,
+                application_uri=APPLICATION_URI,
+                nominal_power_kw=-0.2,
             ),
-            StreetlightsSimulation(nominal_power_kw=0.2),
+            StreetlightsSimulation(nominal_power_kw=-0.2),
         )
         await self.twin.setup()
         await self.twin.start_server()
@@ -133,7 +134,8 @@ class StreetlightsOpcUaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             description.Value.Value.Text,
-            "Power consumed during the current tick (kW)",
+            "Power consumed during the current tick (kW); "
+            "negative values denote consumption",
         )
         child_names = {
             (await child.read_browse_name()).Name
@@ -151,14 +153,69 @@ class StreetlightsOpcUaTests(unittest.IsolatedAsyncioTestCase):
             ua.Variant(15, ua.VariantType.UInt32),
         )
         self.assertTrue(result.StatusCode.is_good())
-        self.assertAlmostEqual(await self.read("Power"), 0.2)
-        self.assertAlmostEqual(await self.read("ExpectedPower"), 0.2)
+        self.assertAlmostEqual(await self.read("Power"), -0.2)
+        self.assertAlmostEqual(await self.read("ExpectedPower"), -0.2)
         self.assertAlmostEqual(await self.read("TotalEnergy"), 0.05)
 
         result = await self.call("SetScale", ua.Variant(0.5, ua.VariantType.Double))
         self.assertTrue(result.StatusCode.is_good())
-        self.assertAlmostEqual(await self.read("Power"), 0.2)
-        self.assertAlmostEqual(await self.read("ExpectedPower"), 0.1)
+        self.assertAlmostEqual(await self.read("Power"), -0.2)
+        self.assertAlmostEqual(await self.read("ExpectedPower"), -0.1)
+
+    async def test_configured_application_uri_is_used(self) -> None:
+        self.assertEqual(self.twin.APPLICATION_URI, APPLICATION_URI)
+        self.assertEqual(await self.find_streetlights(), self.url)
+
+    async def test_replayed_step_does_not_add_energy(self) -> None:
+        arguments = (
+            ua.Variant(7, ua.VariantType.UInt64),
+            ua.Variant(START_TIME, ua.VariantType.DateTime),
+            ua.Variant(15, ua.VariantType.UInt32),
+        )
+        await self.call("Step", *arguments)
+        total_energy = await self.read("TotalEnergy")
+
+        await self.call("Step", *arguments)
+
+        self.assertAlmostEqual(await self.read("TotalEnergy"), total_energy)
+
+    async def test_invalid_step_arguments_are_rejected(self) -> None:
+        invalid_arguments = (
+            (
+                ua.Variant(1, ua.VariantType.UInt64),
+                ua.Variant(15, ua.VariantType.UInt32),  # not a DateTime
+                ua.Variant(15, ua.VariantType.UInt32),
+            ),
+            (
+                ua.Variant(1, ua.VariantType.UInt64),
+                ua.Variant(START_TIME, ua.VariantType.DateTime),
+                ua.Variant(float("nan"), ua.VariantType.Double),
+            ),
+            (
+                ua.Variant(-1, ua.VariantType.Int64),
+                ua.Variant(START_TIME, ua.VariantType.DateTime),
+                ua.Variant(15, ua.VariantType.UInt32),
+            ),
+        )
+        for arguments in invalid_arguments:
+            with self.subTest(arguments=arguments):
+                result = await self.call("Step", *arguments)
+                self.assertTrue(result.StatusCode.is_good())
+                self.assertFalse(result.OutputArguments[0].Value)
+
+    async def test_invalid_schedule_arguments_are_rejected(self) -> None:
+        result = await self.call(
+            "ConfigureSchedule",
+            ua.Variant(int(Season.WINTER), ua.VariantType.Int32),
+            ua.Variant(23, ua.VariantType.UInt32),  # not a DateTime
+            ua.Variant(
+                datetime(2000, 1, 1, 2, tzinfo=timezone.utc),
+                ua.VariantType.DateTime,
+            ),
+        )
+
+        self.assertTrue(result.StatusCode.is_good())
+        self.assertFalse(result.OutputArguments[0].Value)
 
     async def test_configure_schedule_uses_datetime_time_of_day(self) -> None:
         result = await self.call(
@@ -199,10 +256,10 @@ class StreetlightsOpcUaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(result.StatusCode.is_good())
         self.assertEqual(await self.read("CurrentSeason"), int(Season.SUMMER))
-        self.assertAlmostEqual(await self.read("Power"), 0.2)
+        self.assertAlmostEqual(await self.read("Power"), -0.2)
 
     async def test_tick_log_levels_and_content(self) -> None:
-        with self.assertLogs("streetlights.server", level=logging.INFO) as info:
+        with self.assertLogs("streetlights.digital_twin", level=logging.INFO) as info:
             result = await self.call(
                 "Step",
                 ua.Variant(2, ua.VariantType.UInt64),
@@ -213,14 +270,14 @@ class StreetlightsOpcUaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(info.output), 1)
         self.assertRegex(
             info.output[0],
-            r"INFO:streetlights.server:"
-            r"tick=2, simulated_time_window="
+            r"INFO:streetlights.digital_twin:"
+            r"tick=2, simulation_time="
             r"2026-01-01T18:00:00\+00:00 -> 2026-01-01T18:15:00\+00:00, "
-            r"power=0\.200 kW, expected_power=0\.200 kW$",
+            r"power=-0\.200 kW, expected_power=-0\.200 kW$",
         )
 
         micro_start = START_TIME.replace(minute=30, microsecond=123456)
-        with self.assertLogs("streetlights.server", level=logging.INFO) as info:
+        with self.assertLogs("streetlights.digital_twin", level=logging.INFO) as info:
             await self.call(
                 "Step",
                 ua.Variant(4, ua.VariantType.UInt64),
@@ -233,7 +290,7 @@ class StreetlightsOpcUaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn(".123456", info.output[0])
 
-        with self.assertLogs("streetlights.server", level=logging.DEBUG) as debug:
+        with self.assertLogs("streetlights.digital_twin", level=logging.DEBUG) as debug:
             await self.call(
                 "Step",
                 ua.Variant(3, ua.VariantType.UInt64),

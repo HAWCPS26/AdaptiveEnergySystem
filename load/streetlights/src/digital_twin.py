@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from aes_opcua import OpcUaService
+from aes_opcua import NAMESPACE_URI, OpcUaService
 from asyncua import ua
 from asyncua.common.methods import uamethod
 from asyncua.common.node import Node
@@ -19,13 +19,14 @@ from asyncua.ua.object_ids import ObjectIds
 
 from .config import StreetlightsConfig
 from .constants import (
-    APPLICATION_URI as STREETLIGHTS_APPLICATION_URI,
-    NAMESPACE_URI,
+    APPLICATION_URI,
+    PRODUCT_NAME,
+    SERVER_NAME,
     SOFTWARE_VERSION,
 )
 from .simulation import Season, StreetlightsSimulation, StreetlightsSnapshot
 
-_log = logging.getLogger("streetlights.server")
+_log = logging.getLogger("streetlights.digital_twin")
 
 _UNSET_SIMULATION_TIME = datetime(2000, 1, 1, tzinfo=timezone.utc)
 _SCHEDULE_DATE = datetime(2000, 1, 1, tzinfo=timezone.utc)
@@ -46,6 +47,8 @@ def _schedule_datetime(minute: int) -> datetime:
 
 def _minute_of_day(value: datetime) -> int:
     """Extract minutes after midnight from a DateTime schedule value."""
+    if not isinstance(value, datetime):
+        raise ValueError(f"expected a DateTime, got {type(value).__name__}")
     return value.hour * 60 + value.minute
 
 
@@ -97,14 +100,15 @@ def _argument(name: str, data_type: ua.VariantType | ua.NodeId, description: str
 class StreetlightsDigitalTwin(OpcUaService):
     """OPC UA server exposing one streetlight-group simulation."""
 
-    APPLICATION_URI = STREETLIGHTS_APPLICATION_URI
-    SERVER_NAME = "Adaptive Energy System Streetlights"
-    PRODUCT_NAME = "Streetlights"
+    APPLICATION_URI = APPLICATION_URI
+    SERVER_NAME = SERVER_NAME
+    PRODUCT_NAME = PRODUCT_NAME
     SOFTWARE_VERSION = SOFTWARE_VERSION
     NAMESPACE = NAMESPACE_URI
 
     def __init__(self, config: StreetlightsConfig, simulation: StreetlightsSimulation) -> None:
         self._config = config
+        self.APPLICATION_URI = config.application_uri
         self._simulation = simulation
         self.NAMESPACE = config.namespace_uri
         super().__init__(config)
@@ -186,7 +190,10 @@ class StreetlightsDigitalTwin(OpcUaService):
             ua.AttributeIds.Description,
             ua.DataValue(
                 ua.Variant(
-                    ua.LocalizedText("Power consumed during the current tick (kW)"),
+                    ua.LocalizedText(
+                        "Power consumed during the current tick (kW); "
+                        "negative values denote consumption"
+                    ),
                     ua.VariantType.LocalizedText,
                 )
             ),
@@ -320,14 +327,14 @@ class StreetlightsDigitalTwin(OpcUaService):
             state = self._simulation.snapshot()
             window = _simulated_window(state)
             _log.info(
-                "tick=%d, simulated_time_window=%s, power=%.3f kW, expected_power=%.3f kW",
+                "tick=%d, simulation_time=%s, power=%.3f kW, expected_power=%.3f kW",
                 state.tick,
                 window,
                 state.current_power_kw,
                 state.expected_power_kw,
             )
             _log.debug(
-                "[server] tick=%d, simulated_time_window=%s, %s, "
+                "[server] tick=%d, simulation_time=%s, %s, "
                 "power=%.3f kW, expected_power=%.3f kW, "
                 "energy_tick=%.4f kWh, total_energy=%.4f kWh",
                 state.tick,

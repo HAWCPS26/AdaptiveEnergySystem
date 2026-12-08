@@ -18,9 +18,6 @@ from asyncua.common.node import Node
 
 _log = logging.getLogger("streetlights.tick_client")
 
-# asyncua servers cap the requested session timeout at 10 minutes by default.
-# Asking for exactly that value avoids the client warning
-# "Requested session timeout to be ...ms, got ...ms instead" on every connect.
 _SESSION_TIMEOUT_MS = 600_000
 
 
@@ -63,6 +60,9 @@ class TickGenClient:
         self._namespace_uri = namespace_uri
         self._device_name = device_name
         self._reconnect_seconds = reconnect_seconds
+        # Kept across sessions: a reconnect replays the current tick, which
+        # must not be forwarded a second time.
+        self._last_tick: int | None = None
 
     async def run(self) -> None:
         """Run forever, reconnecting both OPC UA sessions when necessary."""
@@ -134,16 +134,23 @@ class TickGenClient:
         simulation_time: Node,
         simulated_tick_minutes: Node,
     ) -> None:
-        last_tick: int | None = None
         while True:
             tick = await handler.queue.get()
             if tick is None:
                 raise ConnectionError("TickGen subscription ended")
             # Subscriptions deliver the current value immediately, so the
             # first notification may be a tick that was already handled.
-            if tick == 0 or tick == last_tick:
+            if tick == 0 or tick == self._last_tick:
                 continue
-            last_tick = tick
+            if self._last_tick is not None and tick < self._last_tick:
+                # TickGen was reset and restarted its numbering.
+                _log.info(
+                    "[tick_client] tick counter restarted (%d -> %d); "
+                    "treating it as a new run",
+                    self._last_tick,
+                    tick,
+                )
+            self._last_tick = tick
 
             if not await running.read_value():
                 continue
