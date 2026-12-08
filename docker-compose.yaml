@@ -21,7 +21,7 @@ x-tcl-app: &tcl-app
     - powergrid
 
 services:
-  # --- Core Simulation Infrastructure ---
+  
   discovery:
     <<: *app
     command: ["python", "/opt/discovery/main.py"]
@@ -39,15 +39,6 @@ services:
     depends_on:
       - discovery
 
-  dl:
-    <<: *app
-    command: ["python", "/opt/load/dl/main.py"]
-    ports:
-      - "4842:4842"
-    depends_on:
-      - tickgen
-      - discovery
-
   aggregator:
     <<: *app
     command: ["python", "/opt/aggregator/main.py"]
@@ -57,6 +48,27 @@ services:
       - tickgen
       - dl
       - discovery
+
+  dl:
+    <<: *app
+    command: ["python", "/opt/load/dl/main.py"]
+    ports:
+      - "4842:4842"
+    depends_on:
+      - tickgen
+      - discovery
+
+  streetlights:
+    <<: *app
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "/opt/load/streetlights/main.py"]
+    ports:
+      - "4846:4846"
+    depends_on:
+      - discovery
+      - tickgen
 
   # --- TCL Heating Unit & Monitoring UI (load/tcl) ---
   tcl:
