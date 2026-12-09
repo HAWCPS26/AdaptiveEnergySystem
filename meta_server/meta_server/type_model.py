@@ -23,6 +23,12 @@ DATA_TYPES: tuple[DataTypeDefinition, ...] = (
         ua.ObjectIds.Double,
         "A power value measured in kilowatts.",
     ),
+    DataTypeDefinition(
+        2002,
+        "KilowattHour",
+        ua.ObjectIds.Double,
+        "An energy value measured in kilowatt-hours.",
+    ),
 )
 
 NodeMap: TypeAlias = dict[str, Node]

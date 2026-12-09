@@ -6,7 +6,10 @@ import unittest
 from asyncua import Client, ua
 from meta_server import NAMESPACE_URI, MetaServer, ServerConfig
 
-KILOWATT_DATA_TYPE_ID = 2001
+DATA_TYPE_IDS = {
+    "Kilowatt": 2001,
+    "KilowattHour": 2002,
+}
 
 
 class TypeModelTests(unittest.IsolatedAsyncioTestCase):
@@ -32,7 +35,7 @@ class TypeModelTests(unittest.IsolatedAsyncioTestCase):
         await self.client.disconnect()
         await self.meta_server.stop()
 
-    async def test_server_exposes_only_kilowatt_data_type(self) -> None:
+    async def test_server_exposes_only_shared_data_types(self) -> None:
         endpoints = await self.client.get_endpoints()
         self.assertEqual(len(endpoints), 1)
         self.assertEqual(endpoints[0].EndpointUrl, self.url)
@@ -51,18 +54,25 @@ class TypeModelTests(unittest.IsolatedAsyncioTestCase):
             any(reference.NodeId.NamespaceIndex == self.ns for reference in object_type_children)
         )
 
-        kilowatt = self.client.get_node(ua.NodeId(KILOWATT_DATA_TYPE_ID, self.ns))
-        self.assertEqual(await kilowatt.read_browse_name(), ua.QualifiedName("Kilowatt", self.ns))
-        self.assertEqual(await kilowatt.read_node_class(), ua.NodeClass.DataType)
-        is_abstract = await kilowatt.read_attribute(ua.AttributeIds.IsAbstract)
-        self.assertFalse(is_abstract.Value.Value)
+        for name, identifier in DATA_TYPE_IDS.items():
+            data_type = self.client.get_node(ua.NodeId(identifier, self.ns))
+            self.assertEqual(
+                await data_type.read_browse_name(),
+                ua.QualifiedName(name, self.ns),
+            )
+            self.assertEqual(await data_type.read_node_class(), ua.NodeClass.DataType)
+            is_abstract = await data_type.read_attribute(ua.AttributeIds.IsAbstract)
+            self.assertFalse(is_abstract.Value.Value)
 
-        parents = await kilowatt.get_references(
-            ua.ObjectIds.HasSubtype,
-            ua.BrowseDirection.Both,
-            nodeclassmask=ua.NodeClass.DataType,
-        )
-        self.assertIn(ua.NodeId(ua.ObjectIds.Double), [reference.NodeId for reference in parents])
+            parents = await data_type.get_references(
+                ua.ObjectIds.HasSubtype,
+                ua.BrowseDirection.Both,
+                nodeclassmask=ua.NodeClass.DataType,
+            )
+            self.assertIn(
+                ua.NodeId(ua.ObjectIds.Double),
+                [reference.NodeId for reference in parents],
+            )
 
         double_subtypes = await self.client.get_node(ua.ObjectIds.Double).get_references(
             ua.ObjectIds.HasSubtype,
@@ -74,7 +84,10 @@ class TypeModelTests(unittest.IsolatedAsyncioTestCase):
             for reference in double_subtypes
             if reference.NodeId.NamespaceIndex == self.ns
         ]
-        self.assertEqual(custom_data_types, [ua.NodeId(KILOWATT_DATA_TYPE_ID, self.ns)])
+        self.assertEqual(
+            set(custom_data_types),
+            {ua.NodeId(identifier, self.ns) for identifier in DATA_TYPE_IDS.values()},
+        )
 
 
 if __name__ == "__main__":

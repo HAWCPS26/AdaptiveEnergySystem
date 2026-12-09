@@ -11,7 +11,7 @@ from .constants import DEFAULT_ENDPOINT_PATH, DEFAULT_META_SERVER_URL
 @dataclass(slots=True)
 class ServerConfig:
     host: str = "0.0.0.0"
-    port: int = 4844
+    port: int = 4851
     endpoint_path: str = DEFAULT_ENDPOINT_PATH
     discovery_url: str | None = None
     meta_server_url: str = DEFAULT_META_SERVER_URL

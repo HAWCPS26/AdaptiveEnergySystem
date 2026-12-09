@@ -1,5 +1,5 @@
 # Trick to avoid re-builds
-# Shared Rust application template (used by tickgen, dl, example_subscriber)
+# Shared application image (used by tickgen, meta, example-server, energy-storage, dl, example_subscriber)
 x-app: &app
   image: adaptive-energy-system:latest
   env_file:
@@ -21,7 +21,7 @@ x-tcl-app: &tcl-app
     - powergrid
 
 services:
-  # --- Core Simulation Infrastructure (Rust Workspace) ---
+  # --- Core Simulation Infrastructure ---
   tickgen:
     <<: *app
     build:
@@ -30,6 +30,40 @@ services:
     command: ["uv", "run", "--locked", "--no-project", "/opt/tickgen/main.py"]
     ports:
       - "4840:4840"
+
+  meta:
+    <<: *app
+    command: ["uv", "run", "--locked", "--no-project", "/opt/meta_server/main.py"]
+    ports:
+      - "4850:4850"
+
+  example-server:
+    <<: *app
+    command: ["uv", "run", "--locked", "--no-project", "/opt/example_server/main.py"]
+    ports:
+      - "4851:4851"
+    environment:
+      EXAMPLE_SERVER_HOST: "0.0.0.0"
+      EXAMPLE_SERVER_PORT: "4851"
+      EXAMPLE_SERVER_DISCOVERY_URL: "opc.tcp://example-server:4851/AdaptiveEnergySystem/ExampleServer"
+      META_SERVER_URL: "opc.tcp://meta:4850/AdaptiveEnergySystem/MetaServer"
+    depends_on:
+      - meta
+
+  energy-storage:
+    <<: *app
+    command: ["uv", "run", "--locked", "--no-project", "/opt/energystorage/main.py"]
+    ports:
+      - "4848:4848"
+    environment:
+      ENERGY_STORAGE_HOST: "0.0.0.0"
+      ENERGY_STORAGE_PORT: "4848"
+      ENERGY_STORAGE_DISCOVERY_URL: "opc.tcp://energy-storage:4848/AdaptiveEnergySystem/EnergyStorage"
+      META_SERVER_URL: "opc.tcp://meta:4850/AdaptiveEnergySystem/MetaServer"
+      TICKGEN_URL: "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen"
+    depends_on:
+      - meta
+      - tickgen
 
   dl:
     <<: *app

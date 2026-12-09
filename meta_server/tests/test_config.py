@@ -14,7 +14,7 @@ class ConfigurationTests(unittest.TestCase):
             "META_PORT": "14843",
             "META_ENDPOINT_PATH": "/custom/meta",
             "META_DISCOVERY_URL": (
-                "opc.tcp://meta:4843/AdaptiveEnergySystem/MetaServer"
+                "opc.tcp://meta:4850/AdaptiveEnergySystem/MetaServer"
             ),
             "META_PKI_DIR": "/tmp/meta-pki",
         }
@@ -28,10 +28,10 @@ class ConfigurationTests(unittest.TestCase):
     def test_defaults_match_meta_server_endpoint(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
             config = ServerConfig.from_env()
-        self.assertEqual(config.port, 4843)
+        self.assertEqual(config.port, 4850)
         self.assertEqual(
             config.endpoint_url(),
-            "opc.tcp://127.0.0.1:4843/AdaptiveEnergySystem/MetaServer",
+            "opc.tcp://127.0.0.1:4850/AdaptiveEnergySystem/MetaServer",
         )
 
     def test_rejects_invalid_environment_values(self) -> None:

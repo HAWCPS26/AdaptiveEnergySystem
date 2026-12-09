@@ -16,7 +16,7 @@ class ConfigurationError(ValueError):
 @dataclass(slots=True)
 class ServerConfig:
     host: str = "127.0.0.1"
-    port: int = 4843
+    port: int = 4850
     endpoint_path: str = DEFAULT_ENDPOINT_PATH
     discovery_url: str | None = None
     pki_dir: Path = Path("./pki")

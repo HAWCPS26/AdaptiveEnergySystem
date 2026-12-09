@@ -1,0 +1,18 @@
+"""Constants that form the energy-storage service's OPC UA identity."""
+
+NAMESPACE_URI = "urn:AdaptiveEnergySystem"
+APPLICATION_URI = "urn:AdaptiveEnergySystem:EnergyStorage"
+SOFTWARE_VERSION = "0.1.0"
+DEFAULT_ENDPOINT_PATH = "/AdaptiveEnergySystem/EnergyStorage"
+DEFAULT_META_SERVER_URL = "opc.tcp://127.0.0.1:4850/AdaptiveEnergySystem/MetaServer"
+DEFAULT_TICKGEN_URL = "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen"
+KILOWATT_DATA_TYPE_NAME = "Kilowatt"
+KILOWATT_HOUR_DATA_TYPE_NAME = "KilowattHour"
+
+ENERGY_STORAGE_TYPE_ID = "EnergyStorageType"
+BASIC_ENERGY_STORAGE_TYPE_ID = "BasicEnergyStorageType"
+TIMED_ENERGY_STORAGE_TYPE_ID = "TimedEnergyStorageType"
+TESLA_MEGAPACK_TYPE_ID = "TeslaMegapack2XLType"
+SUNGROW_POWERTITAN_TYPE_ID = "SungrowPowerTitan3Type"
+VW_ID3_TYPE_ID = "VWID3Type"
+RENAULT_5_TYPE_ID = "Renault5ETechType"
