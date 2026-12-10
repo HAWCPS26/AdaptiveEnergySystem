@@ -201,7 +201,7 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
         )
         await second_scale.write_value(100, ua.VariantType.Int32)
         await self.wait_for_value("Power", 0.0)
-        await self.wait_for_value("ExpectedPower", 0.73333332 * 101)
+        await self.wait_for_value("ExpectedPower", -0.73333332 * 101)
 
         self.tick_client = Client(self.tick_url)
         await self.tick_client.connect()
@@ -217,8 +217,8 @@ class PowerAggregatorOpcUaTests(unittest.IsolatedAsyncioTestCase):
         result = (await self.tick_client.uaclient.call([request]))[0]
         self.assertTrue(result.StatusCode.is_good())
 
-        await self.wait_for_value("Power", 0.73333332 * 101)
-        await self.wait_for_value("ExpectedPower", 202.0)
+        await self.wait_for_value("Power", -0.73333332 * 101)
+        await self.wait_for_value("ExpectedPower", -202.0)
         self.assertEqual(await self.read("SourceCount"), 2)
 
 

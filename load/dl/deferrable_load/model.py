@@ -111,8 +111,11 @@ class DeferrableLoad:
                 100.0,
             ),
             scale=self._scale,
-            current_power_kw=self._current_power_kw * self._scale,
-            expected_power_kw=self._expected_power_kw() * self._scale,
+            # The aggregator sums signed power: generation is positive and
+            # consumption is negative. The profile is a positive magnitude,
+            # and the energy meter also stays a positive magnitude.
+            current_power_kw=-self._current_power_kw * self._scale,
+            expected_power_kw=-self._expected_power_kw() * self._scale,
             energy_delivered_kwh=self._energy_delivered_kwh,
             cycle_energy_kwh=profile.cycle_energy_kwh(),
             simulation_time=self._last_simulation_time,
@@ -123,7 +126,7 @@ class DeferrableLoad:
         self._tickgen_connected = connected
 
     def set_scale(self, scale: int) -> None:
-        """Set the multiplier applied to the reported power outputs."""
+        """Set the multiplier applied to the reported power magnitudes."""
         self._scale = scale
 
     def set_deadline(self, deadline: datetime) -> None:

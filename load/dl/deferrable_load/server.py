@@ -146,21 +146,23 @@ class DeferrableLoadServer(OpcUaService):
                 snapshot.current_power_kw,
                 ua.VariantType.Double,
                 ua.ObjectIds.Double,
-                "Average power during the most recent tick in kW",
+                "Signed average power during the most recent tick in kW "
+                "(negative while consuming)",
             ),
             (
                 "ExpectedPower",
                 snapshot.expected_power_kw,
                 ua.VariantType.Double,
                 ua.ObjectIds.Double,
-                "Expected average power for the next tick in kW, assuming no changes",
+                "Signed expected average power for the next tick in kW "
+                "(negative while consuming)",
             ),
             (
                 "Scale",
                 snapshot.scale,
                 ua.VariantType.Int32,
                 ua.ObjectIds.Int32,
-                "Integer multiplier applied to Power and ExpectedPower",
+                "Integer multiplier applied to the Power and ExpectedPower magnitudes",
             ),
             (
                 "EnergyDeliveredKwh",

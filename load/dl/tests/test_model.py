@@ -35,8 +35,8 @@ class DeferrableLoadTests(unittest.TestCase):
     def test_follows_the_wash_profile_and_completes(self) -> None:
         load = load_with_deadline()
         load.start()
-        expected_power = (0.73333332, 2.0, 0.2, 0.2, 0.36666668)
-        expected_next_power = (2.0, 0.2, 0.2, 0.36666668, 0.45)
+        expected_power = (-0.73333332, -2.0, -0.2, -0.2, -0.36666668)
+        expected_next_power = (-2.0, -0.2, -0.2, -0.36666668, -0.45)
         for tick, (expected, expected_next) in enumerate(
             zip(expected_power, expected_next_power, strict=True)
         ):
@@ -64,7 +64,7 @@ class DeferrableLoadTests(unittest.TestCase):
         load.start()
         load.on_tick(at(8, 0), 15)
         energy_after_first = load.snapshot().energy_delivered_kwh
-        self.assertAlmostEqual(load.snapshot().expected_power_kw, 2.0)
+        self.assertAlmostEqual(load.snapshot().expected_power_kw, -2.0)
 
         load.pause()
         load.on_tick(at(8, 15), 15)
@@ -76,7 +76,7 @@ class DeferrableLoadTests(unittest.TestCase):
         self.assertEqual(paused.expected_power_kw, 0.0)
 
         load.resume()
-        self.assertAlmostEqual(load.snapshot().expected_power_kw, 2.0)
+        self.assertAlmostEqual(load.snapshot().expected_power_kw, -2.0)
         load.on_tick(at(8, 30), 15)
         resumed = load.snapshot()
         self.assertEqual(resumed.state, LoadState.RUNNING)
@@ -90,20 +90,20 @@ class DeferrableLoadTests(unittest.TestCase):
         load.on_tick(at(8, 30), 30)
 
         snapshot = load.snapshot()
-        self.assertAlmostEqual(snapshot.current_power_kw, 0.2)
-        self.assertAlmostEqual(snapshot.expected_power_kw, 12.25 / 30.0)
+        self.assertAlmostEqual(snapshot.current_power_kw, -0.2)
+        self.assertAlmostEqual(snapshot.expected_power_kw, -12.25 / 30.0)
 
     def test_scale_multiplies_power_outputs(self) -> None:
         load = load_with_deadline()
         load.set_scale(100)
         load.start()
-        self.assertAlmostEqual(load.snapshot().expected_power_kw, 73.333332, 5)
+        self.assertAlmostEqual(load.snapshot().expected_power_kw, -73.333332, 5)
 
         load.on_tick(at(8, 0), 15)
         snapshot = load.snapshot()
         self.assertEqual(snapshot.scale, 100)
-        self.assertAlmostEqual(snapshot.current_power_kw, 73.333332, 5)
-        self.assertAlmostEqual(snapshot.expected_power_kw, 200.0)
+        self.assertAlmostEqual(snapshot.current_power_kw, -73.333332, 5)
+        self.assertAlmostEqual(snapshot.expected_power_kw, -200.0)
 
     def test_stop_discards_progress_and_allows_a_new_start(self) -> None:
         load = load_with_deadline()
