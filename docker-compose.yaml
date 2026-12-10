@@ -54,13 +54,7 @@ services:
     <<: *app
     command: ["uv", "run", "--locked", "--no-project", "/opt/energystorage/main.py"]
     ports:
-      - "4848:4848"
-    environment:
-      ENERGY_STORAGE_HOST: "0.0.0.0"
-      ENERGY_STORAGE_PORT: "4848"
-      ENERGY_STORAGE_DISCOVERY_URL: "opc.tcp://energy-storage:4848/AdaptiveEnergySystem/EnergyStorage"
-      META_SERVER_URL: "opc.tcp://meta:4850/AdaptiveEnergySystem/MetaServer"
-      TICKGEN_URL: "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen"
+      - "${ENERGY_STORAGE_PORT:-4848}:${ENERGY_STORAGE_PORT:-4848}"
     depends_on:
       - meta
       - tickgen
