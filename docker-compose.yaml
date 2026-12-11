@@ -122,6 +122,25 @@ services:
     depends_on:
       - tickgen
 
+  # --- PV Generator (producer/pv-generator) ---
+  pv-generator:
+    build:
+      context: ./producer/pv-generator
+    init: true
+    ports:
+      - "4847:4847"
+    environment:
+      PV_PORT: "4847"
+      # Profile: summer (Standard) | cloudy | winter | sine
+      PV_PROFILE: ${PV_PROFILE:-summer}
+    env_file:
+      - .env
+    networks:
+      - powergrid
+    depends_on:
+      - tickgen
+      - discovery
+
 networks:
   powergrid:
     driver: bridge
