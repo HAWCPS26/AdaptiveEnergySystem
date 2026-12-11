@@ -18,34 +18,59 @@
 #title-slide()
 
 == Grundidee des gewählten Ansatzes
-#v(2em)
-Kann:
-- Bidirektionale Leistungsflüsse (Leistungsfluss lenken), 
-- Spannung und Stromart anpassung
-- Vorgabenausführung und Datenmeldung
+#v(1.5em)
+Prinzip (wie ein Router im Internet, nur für Strom):
+- Leistungsflüsse lenken (Strom + Daten in Echtzeit)
+- Spannung und Stromart anpassen (AC/DC)
+- Plug-and-Play für Geräte (An-/Abmelden, Anfragen, Status)
+- Netzbetrieb (Grid-Tie) und Inselbetrieb (Islanding)
+
 Dadurch wird erreicht:
-- Dynamische Lastverteilung und Stabilität Sicherung
-- Integration dezentraler Erzeuger, Speicher und Verbraucher.
+- Dynamische Lastverteilung und Stabilitätssicherung
+- Integration dezentraler Erzeuger, Speicher und Verbraucher
+- Bedarfsgerechte Steuerung (z. B. nach Last, Preis, Verlusten)
 
 
 == Architektur und beteiligte Komponenten
-#v(2em)
-#image("img/energy_router_function.png")
+#align(center, image("img/energy_router_function.png", height: 78%))
 
-- AC/DC- und DC/DC-Wandler (Solid-State-Transformer)
-- Mess- und Sensorikmodule für elektrische Kenngrößen
-- Lokale Regler für Spannungs- und Frequenzstabilisierung
-- Kommunikationsschnittstellen für die Daten (Telemetrie an EMS, Steuerbefehle an Geräte)
+---
+
+#v(1em)
+Aufbau eines Energy Routers (3 Kernmodule):
+- *Leistungselektronik (SST):* AC/DC- und DC/DC-Wandler, Plug-and-Play-Ports, Sensorik (Strom, Spannung)
+- *Steuerung & Intelligenz (DGI):* lokale Spannungs-/Frequenzregelung, Microgrid- und Peer-to-Peer-Verteilung
+- *Kommunikation:* intern zu Ports, extern zu EMS/anderen Routern (Ethernet, WLAN, ZigBee; z. B. DNP3)
+
+Anforderungen aus den Papern:
+- Geringe Latenz (kritische Befehle bis ca. 3 ms)
+- Hohe Zuverlässigkeit (Kommunikation ist Hauptausfallquelle)
+- Datensicherheit gegen manipulierte Steuerbefehle
 
 
 == Vorschläge zur Erweiterung des OPC-UA-Informationsmodells
 #v(2em)
+Neues Objekt `EnergyRouter` (erweitert `PowerAggregator`):
+- *Modus & Zustand:* `OperatingMode` (GridTie/Islanding), `State` (Idle/Active/Fault)
+- *Flüsse & Grenzen:* `Power`, `ExpectedPower`, `MaxImport`, `MaxExport`, `LineLoss`
+- *Ports (je Gerät):* `PortState`, `Connected`, `Power`, `Priority`, `Price`
+
+Neue Methoden:
+- `SetOperatingMode(Mode)` –> Netz- oder Inselbetrieb setzen
+- `RequestService(PortId, Power)` / `TerminateService(PortId)`
+- `SetPowerLimit(PortId, MaxPower)` -> Fluss pro Port begrenzen
 
 
 == Mögliche Umsetzung im entstehenden Simulationssystem
 #v(2em)
-- teilweise sowieso schon umgesetzt
-- lukas will mit draw.io diagramm erstellen
-- eigene alternative architektur erstellen
+// TODO: draw.io Architektur-Diagramm erstellen (Lukas)
+Teilweise schon vorhanden:
+- *Plug-and-Play:* `discovery` (LDS) erkennt Geräte automatisch
+- *Bilanz:* `aggregator` summiert `Power` und `ExpectedPower`
+- *Zeitfenster:* `tickgen` (15-min-Ticks) für Scheduling
 
-Ein Energy Router kann als Leistungsbilanzknoten fungieren und verfügbare Flüsse sowie Grenzen an das EMS melden, wodurch die Steuerung schon ohne physikalische Netzschicht realitätsnäher wird.
+Erweiterung (logischer Energy Router):
+- `aggregator` um Grenzen, Verluste und `Islanding` erweitern
+- Prioritäten: `dl`/`tcl` drosseln, `gas-power-station` regeln
+- Alternative Architektur: mehrere Router für Teilnetze koppeln
+
