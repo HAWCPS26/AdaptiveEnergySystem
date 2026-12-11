@@ -13,12 +13,10 @@
   ),
 )
 
-#set heading(numbering: "1.1")
-
 #title-slide()
 
 == Grundidee des gewählten Ansatzes
-#v(1.5em)
+#v(1em)
 Prinzip (wie ein Router im Internet, nur für Strom):
 - Leistungsflüsse lenken (Strom + Daten in Echtzeit)
 - Spannung und Stromart anpassen (AC/DC)
@@ -32,7 +30,8 @@ Dadurch wird erreicht:
 
 
 == Architektur und beteiligte Komponenten
-#align(center, image("img/energy_router_function.png", height: 78%))
+
+#align(center + horizon, image("img/energy_router_function.png"))
 
 ---
 
