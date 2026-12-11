@@ -19,16 +19,33 @@
 
 == Grundidee des gewählten Ansatzes
 #v(2em)
+Kann:
+- Bidirektionale Leistungsflüsse (Leistungsfluss lenken), 
+- Spannung und Stromart anpassung
+- Vorgabenausführung und Datenmeldung
+Dadurch wird erreicht:
+- Dynamische Lastverteilung und Stabilität Sicherung
+- Integration dezentraler Erzeuger, Speicher und Verbraucher.
+
 
 == Architektur und beteiligte Komponenten
 #v(2em)
 #image("img/energy_router_function.png")
 
+- AC/DC- und DC/DC-Wandler (Solid-State-Transformer)
+- Mess- und Sensorikmodule für elektrische Kenngrößen
+- Lokale Regler für Spannungs- und Frequenzstabilisierung
+- Kommunikationsschnittstellen für die Daten (Telemetrie an EMS, Steuerbefehle an Geräte)
+
+
 == Vorschläge zur Erweiterung des OPC-UA-Informationsmodells
 #v(2em)
+
 
 == Mögliche Umsetzung im entstehenden Simulationssystem
 #v(2em)
 - teilweise sowieso schon umgesetzt
 - lukas will mit draw.io diagramm erstellen
 - eigene alternative architektur erstellen
+
+Ein Energy Router kann als Leistungsbilanzknoten fungieren und verfügbare Flüsse sowie Grenzen an das EMS melden, wodurch die Steuerung schon ohne physikalische Netzschicht realitätsnäher wird.
