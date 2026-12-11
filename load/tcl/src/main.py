@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import signal
 
-from .config import TCLConfig
-from .server import TCLHeatingUnitServer
+from aes_opcua import run_service
+
+from tcl_heating_unit.config import TCLConfig
+from tcl_heating_unit.server import TCLHeatingUnitServer
 
 _log = logging.getLogger(__name__)
 
 
 async def _run() -> None:
     """
-    Load environment configuration, start the TCL OPC UA service, and wait for shutdown.
+    Initialize, start, and run the TCL OPC UA service until shutdown.
 
     Params:
         None
@@ -25,19 +26,14 @@ async def _run() -> None:
     """
     config: TCLConfig = TCLConfig.from_env()
     server = TCLHeatingUnitServer(config)
-    stop_event = asyncio.Event()
 
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, stop_event.set)
-        except NotImplementedError:
-            pass
-
-    await server.start()
-    server.start_sync()
+    # Initialize endpoint, security policy, namespace, and address space
+    await server.setup()
     try:
-        await stop_event.wait()
+        # Start OPC UA listener, LDS registration, and TickGen subscription
+        await server.start_server()
+        server.start_sync()
+        await run_service(server)
     finally:
         await server.stop()
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "editables"]
 build-backend = "hatchling.build"
 
 [project]
@@ -16,5 +16,12 @@ dependencies = [
 [tool.uv.sources]
 aes-opcua = { workspace = true }
 
+[tool.hatch.build]
+dev-mode-exact = true
+
 [tool.hatch.build.targets.wheel]
-packages = ["tcl_heating_unit"]
+only-include = ["src"]
+exclude = ["src/streamlit_app.py"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src" = "tcl_heating_unit"

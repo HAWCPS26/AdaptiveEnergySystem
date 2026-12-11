@@ -22,12 +22,13 @@ COPY load/dl/deferrable_load /opt/load/dl/deferrable_load
 COPY load/streetlights/pyproject.toml load/streetlights/main.py load/streetlights/README.md /opt/load/streetlights/
 COPY load/streetlights/src /opt/load/streetlights/src
 # load/tcl
-COPY load/tcl/pyproject.toml load/tcl/main.py /opt/load/tcl/
-COPY load/tcl/tcl_heating_unit /opt/load/tcl/tcl_heating_unit
+COPY load/tcl/pyproject.toml /opt/load/tcl/
+COPY load/tcl/src /opt/load/tcl/src
 
 WORKDIR /opt
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
-RUN uv sync --locked --package aes-opcua --package tickgen --package deferrable-load --package power-aggregator --package local-discovery-server --package streetlights --package tcl-heating-unit     && chmod -R a+rX /opt/framework /opt/tickgen /opt/load/dl /opt/load/streetlights /opt/load/tcl /opt/aggregator /opt/discovery
+RUN uv sync --locked --no-editable --package aes-opcua --package tickgen --package deferrable-load --package power-aggregator --package local-discovery-server --package streetlights --package tcl-heating-unit \
+    && chmod -R a+rX /opt/framework /opt/tickgen /opt/load/dl /opt/load/streetlights /opt/load/tcl /opt/aggregator /opt/discovery
 ENV PATH="/opt/venv/bin:${PATH}"
 USER sim
 WORKDIR /home/sim

@@ -75,7 +75,7 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: tcl
-    command: ["python", "/opt/load/tcl/main.py"]
+    command: ["python", "/opt/load/tcl/src/main.py"]
     ports:
       - "4841:4841"
     environment:
