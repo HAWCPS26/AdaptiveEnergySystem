@@ -17,6 +17,7 @@
 
 == Grundidee des gewählten Ansatzes
 #v(1em)
+
 Prinzip (wie ein Router im Internet, nur für Strom):
 - Leistungsflüsse lenken (Strom + Daten in Echtzeit)
 - Spannung und Stromart anpassen (AC/DC)
@@ -30,12 +31,13 @@ Dadurch wird erreicht:
 
 
 == Architektur und beteiligte Komponenten
+#v(1em)
 
-#align(center + horizon, image("img/energy_router_function.png"))
+#align(center + horizon, image("img/energy_router_function.png", height: 90%))
 
 ---
-
 #v(1em)
+
 Aufbau eines Energy Routers (3 Kernmodule):
 - *Leistungselektronik (SST):* AC/DC- und DC/DC-Wandler, Plug-and-Play-Ports, Sensorik (Strom, Spannung)
 - *Steuerung & Intelligenz (DGI):* lokale Spannungs-/Frequenzregelung, Microgrid- und Peer-to-Peer-Verteilung
@@ -62,7 +64,6 @@ Neue Methoden:
 
 == Mögliche Umsetzung im entstehenden Simulationssystem
 #v(2em)
-// TODO: draw.io Architektur-Diagramm erstellen (Lukas)
 Teilweise schon vorhanden:
 - *Plug-and-Play:* `discovery` (LDS) erkennt Geräte automatisch
 - *Bilanz:* `aggregator` summiert `Power` und `ExpectedPower`
