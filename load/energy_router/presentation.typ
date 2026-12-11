@@ -74,3 +74,9 @@ Erweiterung (logischer Energy Router):
 - Prioritäten: `dl`/`tcl` drosseln, `gas-power-station` regeln
 - Alternative Architektur: mehrere Router für Teilnetze koppeln
 
+
+== Literatur
+#v(1.5em)
+#set text(size: 0.75em)
+#bibliography("references.bib", title: none, full: true)
+
