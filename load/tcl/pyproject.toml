@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tcl-heating-unit"
+version = "0.1.0"
+description = "Thermostatically Controlled Load (TCL) heating unit OPC UA service."
+requires-python = ">=3.11"
+dependencies = [
+    "aes-opcua",
+    "asyncua",
+    "pydantic>=2.0",
+]
+
+[tool.uv.sources]
+aes-opcua = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["tcl_heating_unit"]

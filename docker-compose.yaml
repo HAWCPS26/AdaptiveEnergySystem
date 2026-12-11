@@ -7,11 +7,8 @@ x-app: &app
   networks:
     - powergrid
 
-# ==============================================================================
-# TCL (Thermostatically Controlled Load) Template
-# Other device teams can copy this pattern for standalone Python/custom services.
-# ==============================================================================
-x-tcl-app: &tcl-app
+# Standalone Streamlit dashboard template for TCL monitoring
+x-tcl-dashboard: &tcl-dashboard
   build:
     context: ./load/tcl
     dockerfile: Dockerfile
@@ -21,7 +18,7 @@ x-tcl-app: &tcl-app
     - powergrid
 
 services:
-  
+
   discovery:
     <<: *app
     command: ["python", "/opt/discovery/main.py"]
@@ -47,6 +44,7 @@ services:
     depends_on:
       - tickgen
       - dl
+      - tcl
       - discovery
 
   dl:
@@ -72,37 +70,46 @@ services:
 
   # --- TCL Heating Unit & Monitoring UI (load/tcl) ---
   tcl:
-    <<: *tcl-app
+    <<: *app
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: tcl
-    command: ["python", "tcl_heating_unit.py"]
+    command: ["python", "/opt/load/tcl/main.py"]
     ports:
       - "4841:4841"
     environment:
-      DEVICE_NAME: "TCLHeatingUnit_01"
-      OPCUA_ENDPOINT: "opc.tcp://0.0.0.0:4841/smartgrid/tcl/"
-      TICK_SOURCE: "tickgen"
-      TICKGEN_ENDPOINT: "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen"
-      TICKGEN_RECONNECT_SECONDS: "2.0"
-      NOMINAL_POWER_KW: "2.0"
-      SETPOINT_TEMP_C: "21.0"
-      DEADBAND_C: "1.0"
-      SAFETY_MIN_TEMP_C: "18.0"
-      SAFETY_MAX_TEMP_C: "25.0"
-      INITIAL_TEMP_C: "20.0"
-      AMBIENT_TEMP_C: "5.0"
-      SIM_DT_SECONDS: "900.0"
+      TCL_HOST: "0.0.0.0"
+      TCL_PORT: "4841"
+      TCL_ENDPOINT_PATH: "/AdaptiveEnergySystem/TCLHeatingUnit"
+      TCL_DISCOVERY_URL: "opc.tcp://tcl:4841/AdaptiveEnergySystem/TCLHeatingUnit"
+      TCL_NOMINAL_POWER_KW: "2.0"
+      TCL_SETPOINT_TEMP_C: "21.0"
+      TCL_DEADBAND_C: "1.0"
+      TCL_SAFETY_MIN_TEMP_C: "18.0"
+      TCL_SAFETY_MAX_TEMP_C: "25.0"
+      TCL_INITIAL_TEMP_C: "20.0"
+      TCL_AMBIENT_TEMP_C: "5.0"
+      TCL_THERMAL_RESISTANCE_C_PER_KW: "10.0"
+      TCL_THERMAL_CAPACITANCE_KWH_PER_C: "1.5"
+      TCL_INITIAL_SCALE: "1"
+      TCL_ENABLE_SIM_CONTROL: "false"
+      TCL_SIM_DT_SECONDS: "900.0"
     depends_on:
+      - discovery
       - tickgen
 
   tcl-dashboard:
-    <<: *tcl-app
+    <<: *tcl-dashboard
     container_name: tcl-dashboard
     command: ["streamlit", "run", "streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0"]
     ports:
       - "8501:8501"
     environment:
-      DEVICE_NAME: "TCLHeatingUnit_01"
-      OPCUA_ENDPOINT: "opc.tcp://tcl:4841/smartgrid/tcl/"
+      TCL_ENDPOINT: "opc.tcp://tcl:4841/AdaptiveEnergySystem/TCLHeatingUnit"
+      TCL_NAMESPACE_URI: "urn:AdaptiveEnergySystem"
+      TCL_DEVICE_NAME: "TCLHeatingUnit"
+      TICKGEN_ENDPOINT: "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen"
     depends_on:
       - tcl
 

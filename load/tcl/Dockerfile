@@ -5,6 +5,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY tcl_heating_unit.py streamlit_app.py ./
+COPY streamlit_app.py ./
 
-EXPOSE 4841 8501
+EXPOSE 8501

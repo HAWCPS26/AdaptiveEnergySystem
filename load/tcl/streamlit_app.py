@@ -1,4 +1,6 @@
-"""Streamlit web dashboard acting as an OPC UA client for the TCL heating unit."""
+"""Streamlit web dashboard acting as an OPC UA client for the refactored TCL heating unit."""
+
+from __future__ import annotations
 
 import asyncio
 from datetime import datetime
@@ -16,22 +18,45 @@ import streamlit as st
 _log = logging.getLogger(__name__)
 EMS_LABELS: Dict[int, str] = {0: "NORMAL", 1: "CURTAIL", 2: "BOOST"}
 TICKGEN_NAMESPACE_URI: str = "urn:AdaptiveEnergySystem"
+DEVICE_VARIABLES: Tuple[str, ...] = (
+    "NominalPower",
+    "IsActive",
+    "Power",
+    "ExpectedPower",
+    "Scale",
+    "CurrentTemp",
+    "SetpointTemp",
+    "Deadband",
+    "SafetyMinTemp",
+    "SafetyMaxTemp",
+    "EMSMode",
+    "EMSModeName",
+    "EMSTimer",
+    "EnergyTickKwh",
+    "TotalEnergyKwh",
+    "SimulationTime",
+    "TickGenConnected",
+)
 
 
 class DashboardConfig(BaseModel):
     """Validated connection parameters for the Streamlit OPC UA client."""
 
-    endpoint_url: str = Field(default="opc.tcp://tcl:4841/smartgrid/tcl/")         # TCL OPC UA server URL
-    namespace_uri: str = Field(default="http://smartgrid.org/opcua/tcl/")        # TCL custom namespace URI
-    device_name: str = Field(default="TCLHeatingUnit_01", min_length=1)            # Target device node name
+    endpoint_url: str = Field(
+        default="opc.tcp://tcl:4841/AdaptiveEnergySystem/TCLHeatingUnit"
+    )                                                                          # TCL OPC UA server URL
+    namespace_uri: str = Field(default="urn:AdaptiveEnergySystem")             # Shared OPC UA namespace
+    device_name: str = Field(default="TCLHeatingUnit", min_length=1)           # Target device browse name
     tickgen_endpoint_url: str = Field(
         default="opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen"
-    )                                                                            # Optional TickGen server URL
-    timeout_seconds: float = Field(default=3.0, gt=0.0)                          # Client RPC timeout (s)
+    )                                                                          # TickGen OPC UA URL
+    client_cert_path: Optional[str] = Field(default=None)                      # Optional client cert path
+    client_key_path: Optional[str] = Field(default=None)                       # Optional client key path
+    timeout_seconds: float = Field(default=3.0, gt=0.0)                        # Client RPC timeout (s)
 
 
 class TCLOpcUaClient:
-    """Async OPC UA client wrapper for reading telemetry and invoking device commands."""
+    """Async OPC UA client wrapper for reading telemetry and invoking TCL controls."""
 
     def __init__(self, config: DashboardConfig) -> None:
         """
@@ -42,56 +67,57 @@ class TCLOpcUaClient:
         Returns:
             None
         Raises:
-            ValueError: If config is invalid
+            ValueError: If config is None or has an invalid type
         """
         if config is None or not isinstance(config, DashboardConfig):
             _log.error("TCLOpcUaClient requires a valid DashboardConfig instance.")
             raise ValueError("config must be a DashboardConfig instance.")
-        self._config: DashboardConfig = config.model_copy(deep=True)  # Connection configuration
+        self._config: DashboardConfig = config.model_copy(deep=True)  # Immutable connection copy
 
     # ------------------ Public Functions ------------------
 
     async def fetch_telemetry(self) -> Dict[str, Any]:
         """
-        Connect to the TCL OPC UA server and read device and SimulationControl variables.
+        Read device telemetry from TCLHeatingUnit and optional local SimulationControl.
 
         Params:
             None
         Returns:
-            Dictionary mapping variable names to current values
+            Dictionary mapping telemetry keys to current OPC UA values
         Raises:
-            RuntimeError: If connection or node read fails
+            Exception: Propagates connection or device-read failures to the UI loop
         """
-        async with Client(url=self._config.endpoint_url, timeout=self._config.timeout_seconds) as client:
+        async with self._build_client(self._config.endpoint_url) as client:
             ns_idx: int = await client.get_namespace_index(self._config.namespace_uri)
-            device_node: Node = await self._resolve_object_node(client, ns_idx, self._config.device_name)
-            sim_ctrl_node: Node = await self._resolve_object_node(client, ns_idx, "SimulationControl")
+            device_node: Node = await self._resolve_object_node(
+                client, ns_idx, self._config.device_name
+            )
 
-            device_vars: List[str] = [
-                "NominalPower", "IsActive", "CurrentPower", "CurrentTemp",
-                "SafetyMinTemp", "SafetyMaxTemp", "EMSMode", "EMSTimer",
-                "EnergyTick", "TotalEnergy", "SetpointTemp", "Deadband",
-            ]
-            telemetry: Dict[str, Any] = {"timestamp": datetime.now().strftime("%H:%M:%S")}
-            for name in device_vars:
+            telemetry: Dict[str, Any] = {
+                "timestamp": datetime.now().strftime("%H:%M:%S"),
+                "SimControlAvailable": False,
+                "SimDtSeconds": None,
+            }
+            for name in DEVICE_VARIABLES:
                 node: Node = await device_node.get_child(f"{ns_idx}:{name}")
                 telemetry[name] = await node.read_value()
 
-            sim_vars: List[str] = ["SimDtSeconds", "LastProcessedTick", "LastSimulationTime"]
-            for name in sim_vars:
-                node = await sim_ctrl_node.get_child(f"{ns_idx}:{name}")
-                telemetry[name] = await node.read_value()
+            # SimulationControl is strictly opt-in for local testing
+            sim_dt = await self._read_optional_sim_dt(client, ns_idx)
+            if sim_dt is not None:
+                telemetry["SimControlAvailable"] = True
+                telemetry["SimDtSeconds"] = sim_dt
 
             return telemetry
 
     async def fetch_tickgen_status(self) -> Optional[Dict[str, Any]]:
         """
-        Query the external TickGen OPC UA server for generator status if reachable.
+        Query the TickGen OPC UA server for live clock status if reachable.
 
         Params:
             None
         Returns:
-            Dictionary of TickGen state values, or None if TickGen is unreachable
+            Dictionary of TickGen state values, or None if unreachable
         Raises:
             None
         """
@@ -104,7 +130,9 @@ class TCLOpcUaClient:
             "SimulatedTickMinutes": "TickGenerator.SimulatedTickMinutes",
         }
         try:
-            async with Client(url=self._config.tickgen_endpoint_url, timeout=1.5) as client:
+            async with self._build_client(
+                self._config.tickgen_endpoint_url, timeout_override=1.5
+            ) as client:
                 ns_idx: int = await client.get_namespace_index(TICKGEN_NAMESPACE_URI)
                 ua_ns_idx: ua.Int16 = ua.Int16(ns_idx)
                 status: Dict[str, Any] = {}
@@ -116,35 +144,47 @@ class TCLOpcUaClient:
             _log.debug(f"TickGen direct status unavailable: {exc}")
             return None
 
-    async def write_thermostat_settings(self, setpoint_c: float, deadband_c: float) -> None:
+    async def write_device_settings(
+        self,
+        setpoint_c: float,
+        deadband_c: float,
+        scale: int,
+    ) -> None:
         """
-        Write updated SetpointTemp and Deadband values to writable OPC UA device nodes.
+        Write SetpointTemp, Deadband, and Scale to writable TCLHeatingUnit nodes.
 
         Params:
             setpoint_c: Desired target temperature in degrees Celsius
-            deadband_c: Desired hysteresis deadband in degrees Celsius
+            deadband_c: Desired hysteresis deadband width in degrees Celsius
+            scale: Non-negative integer power scale multiplier
         Returns:
             None
         Raises:
-            ValueError: If deadband_c is not strictly positive
+            ValueError: If deadband_c is non-positive or scale is negative
         """
         if deadband_c <= 0.0:
             raise ValueError("Deadband must be strictly positive.")
+        if scale < 0:
+            raise ValueError("Scale must be non-negative.")
 
-        async with Client(url=self._config.endpoint_url, timeout=self._config.timeout_seconds) as client:
+        async with self._build_client(self._config.endpoint_url) as client:
             ns_idx: int = await client.get_namespace_index(self._config.namespace_uri)
-            device_node: Node = await self._resolve_object_node(client, ns_idx, self._config.device_name)
+            device_node: Node = await self._resolve_object_node(
+                client, ns_idx, self._config.device_name
+            )
             sp_node: Node = await device_node.get_child(f"{ns_idx}:SetpointTemp")
             db_node: Node = await device_node.get_child(f"{ns_idx}:Deadband")
+            scale_node: Node = await device_node.get_child(f"{ns_idx}:Scale")
             await sp_node.write_value(ua.Variant(float(setpoint_c), ua.VariantType.Double))
             await db_node.write_value(ua.Variant(float(deadband_c), ua.VariantType.Double))
+            await scale_node.write_value(ua.Variant(int(scale), ua.VariantType.Int32))
 
     async def write_sim_dt(self, sim_dt_seconds: float) -> None:
         """
-        Write a new simulation step duration to SimulationControl/SimDtSeconds.
+        Write a new step duration to local SimulationControl/SimDtSeconds.
 
         Params:
-            sim_dt_seconds: Simulated time step per tick in seconds
+            sim_dt_seconds: Simulated step duration in seconds
         Returns:
             None
         Raises:
@@ -153,111 +193,195 @@ class TCLOpcUaClient:
         if sim_dt_seconds <= 0.0:
             raise ValueError("SimDtSeconds must be strictly positive.")
 
-        async with Client(url=self._config.endpoint_url, timeout=self._config.timeout_seconds) as client:
+        async with self._build_client(self._config.endpoint_url) as client:
             ns_idx: int = await client.get_namespace_index(self._config.namespace_uri)
-            sim_ctrl_node: Node = await self._resolve_object_node(client, ns_idx, "SimulationControl")
+            sim_ctrl_node: Node = await self._resolve_object_node(
+                client, ns_idx, "SimulationControl"
+            )
             dt_node: Node = await sim_ctrl_node.get_child(f"{ns_idx}:SimDtSeconds")
             await dt_node.write_value(ua.Variant(float(sim_dt_seconds), ua.VariantType.Double))
 
-    async def invoke_set_ems_mode(self, mode: int, duration_seconds: int) -> bool:
+    async def invoke_set_ems_mode(self, mode: int, duration_seconds: int) -> Tuple[bool, str]:
         """
-        Call the OPC UA SetEMSMode method on the TCL device node.
+        Invoke TCLHeatingUnit/SetEMSMode and interpret the returned OPC UA StatusCode.
 
         Params:
             mode: EMS mode integer (0=NORMAL, 1=CURTAIL, 2=BOOST)
             duration_seconds: Override duration in seconds
         Returns:
-            True if accepted by the device, False otherwise
+            Tuple of (accepted, detail_message)
         Raises:
             ValueError: If duration_seconds is negative
         """
         if duration_seconds < 0:
             raise ValueError("duration_seconds must be non-negative.")
 
-        async with Client(url=self._config.endpoint_url, timeout=self._config.timeout_seconds) as client:
+        async with self._build_client(self._config.endpoint_url) as client:
             ns_idx: int = await client.get_namespace_index(self._config.namespace_uri)
-            device_node: Node = await self._resolve_object_node(client, ns_idx, self._config.device_name)
-            result = await device_node.call_method(
-                f"{ns_idx}:SetEMSMode",
-                ua.Variant(int(mode), ua.VariantType.Int32),
-                ua.Variant(int(duration_seconds), ua.VariantType.UInt32),
+            device_node: Node = await self._resolve_object_node(
+                client, ns_idx, self._config.device_name
             )
-            return bool(result)
+            try:
+                await device_node.call_method(
+                    f"{ns_idx}:SetEMSMode",
+                    ua.Variant(int(mode), ua.VariantType.Int32),
+                    ua.Variant(int(duration_seconds), ua.VariantType.UInt32),
+                )
+                return True, f"Accepted: {EMS_LABELS.get(mode, str(mode))}"
+            except ua.UaStatusCodeError as exc:
+                return False, f"Rejected by server ({exc})"
 
-    async def invoke_step(self, dt_seconds: float) -> Tuple[float, float]:
+    async def invoke_step(self, dt_seconds: float) -> Tuple[bool, str]:
         """
-        Call the OPC UA Step method on the TCL device node to advance by dt_seconds.
+        Invoke local SimulationControl/Step to manually advance by dt_seconds.
 
         Params:
-            dt_seconds: Simulation time step duration in seconds
+            dt_seconds: Simulated step duration in seconds
         Returns:
-            Tuple of (current_power_kw, energy_tick_kwh)
+            Tuple of (succeeded, detail_message)
         Raises:
             ValueError: If dt_seconds is not strictly positive
         """
         if dt_seconds <= 0.0:
             raise ValueError("dt_seconds must be strictly positive.")
 
-        async with Client(url=self._config.endpoint_url, timeout=self._config.timeout_seconds) as client:
+        async with self._build_client(self._config.endpoint_url) as client:
             ns_idx: int = await client.get_namespace_index(self._config.namespace_uri)
-            device_node: Node = await self._resolve_object_node(client, ns_idx, self._config.device_name)
-            power_kw, energy_kwh = await device_node.call_method(
-                f"{ns_idx}:Step",
-                ua.Variant(float(dt_seconds), ua.VariantType.Double),
+            sim_ctrl_node: Node = await self._resolve_object_node(
+                client, ns_idx, "SimulationControl"
             )
-            return float(power_kw), float(energy_kwh)
+            try:
+                await sim_ctrl_node.call_method(
+                    f"{ns_idx}:Step",
+                    ua.Variant(float(dt_seconds), ua.VariantType.Double),
+                )
+                return True, f"Advanced local simulation by {dt_seconds:.1f}s."
+            except ua.UaStatusCodeError as exc:
+                return False, f"Step rejected ({exc})"
 
-    async def invoke_reset_simulation(self, params: Dict[str, float]) -> bool:
+    async def invoke_reset_simulation(self, params: Dict[str, float]) -> Tuple[bool, str]:
         """
-        Call SimulationControl/ResetSimulation with updated safety and thermal parameters.
+        Invoke local SimulationControl/ResetSimulation with updated parameters.
 
         Params:
-            params: Dictionary of reset float parameters
+            params: Dictionary of seven thermal and safety float parameters
         Returns:
-            True if accepted by the simulation, False otherwise
+            Tuple of (succeeded, detail_message)
         Raises:
-            None
+            ValueError: If required keys are missing
         """
-        async with Client(url=self._config.endpoint_url, timeout=self._config.timeout_seconds) as client:
+        required_keys = (
+            "nominal_power_kw",
+            "safety_min_temp_c",
+            "safety_max_temp_c",
+            "initial_temp_c",
+            "ambient_temp_c",
+            "thermal_resistance_c_per_kw",
+            "thermal_capacitance_kwh_per_c",
+        )
+        missing = [key for key in required_keys if key not in params]
+        if missing:
+            raise ValueError(f"Missing reset parameters: {', '.join(missing)}")
+
+        async with self._build_client(self._config.endpoint_url) as client:
             ns_idx: int = await client.get_namespace_index(self._config.namespace_uri)
-            sim_ctrl_node: Node = await self._resolve_object_node(client, ns_idx, "SimulationControl")
-            result = await sim_ctrl_node.call_method(
-                f"{ns_idx}:ResetSimulation",
-                ua.Variant(float(params["nominal_power_kw"]), ua.VariantType.Double),
-                ua.Variant(float(params["safety_min_temp_c"]), ua.VariantType.Double),
-                ua.Variant(float(params["safety_max_temp_c"]), ua.VariantType.Double),
-                ua.Variant(float(params["initial_temp_c"]), ua.VariantType.Double),
-                ua.Variant(float(params["ambient_temp_c"]), ua.VariantType.Double),
-                ua.Variant(float(params["thermal_resistance_c_per_kw"]), ua.VariantType.Double),
-                ua.Variant(float(params["thermal_capacitance_kwh_per_c"]), ua.VariantType.Double),
+            sim_ctrl_node: Node = await self._resolve_object_node(
+                client, ns_idx, "SimulationControl"
             )
-            return bool(result)
+            try:
+                await sim_ctrl_node.call_method(
+                    f"{ns_idx}:ResetSimulation",
+                    *(ua.Variant(float(params[key]), ua.VariantType.Double) for key in required_keys),
+                )
+                return True, "Simulation reset with updated parameters."
+            except ua.UaStatusCodeError as exc:
+                return False, f"Reset rejected ({exc})"
 
     # ------------------ Helper Functions ------------------
 
-    async def _resolve_object_node(self, client: Client, ns_idx: int, browse_name: str) -> Node:
+    def _build_client(
+        self,
+        url: str,
+        timeout_override: Optional[float] = None,
+    ) -> Client:
+        """
+        Construct a configured asyncua Client, optionally enabling PKI security.
+
+        Params:
+            url: Target OPC UA endpoint URL
+            timeout_override: Optional timeout in seconds replacing default config timeout
+        Returns:
+            Configured asyncua Client instance
+        Raises:
+            None
+        """
+        timeout: float = timeout_override or self._config.timeout_seconds
+        client = Client(url=url, timeout=timeout)
+        if self._config.client_cert_path and self._config.client_key_path:
+            client.set_security_string(
+                f"Basic256Sha256,SignAndEncrypt,"
+                f"{self._config.client_cert_path},{self._config.client_key_path}"
+            )
+        return client
+
+    async def _resolve_object_node(
+        self,
+        client: Client,
+        ns_idx: int,
+        browse_name: str,
+    ) -> Node:
         """
         Locate a named object node beneath the OPC UA Objects folder.
 
         Params:
             client: Connected asyncua Client instance
-            ns_idx: Registered custom namespace index
-            browse_name: Browse name of the target OPC UA object
+            ns_idx: Registered namespace index
+            browse_name: Browse name of the target object node
         Returns:
-            OPC UA Node representing the target object
+            Resolved OPC UA Node
         Raises:
-            None
+            Exception: If the target object does not exist in the address space
         """
         objects_node: Node = client.get_objects_node()
         return await objects_node.get_child(f"{ns_idx}:{browse_name}")
 
+    async def _read_optional_sim_dt(
+        self,
+        client: Client,
+        ns_idx: int,
+    ) -> Optional[float]:
+        """
+        Read SimDtSeconds from SimulationControl if attached, returning None otherwise.
 
-def _render_sidebar(opc_client: TCLOpcUaClient) -> bool:
+        Params:
+            client: Connected asyncua Client instance
+            ns_idx: Registered namespace index
+        Returns:
+            Float SimDtSeconds value when SimulationControl is enabled, else None
+        Raises:
+            None
+        """
+        try:
+            sim_ctrl_node: Node = await self._resolve_object_node(
+                client, ns_idx, "SimulationControl"
+            )
+            dt_node: Node = await sim_ctrl_node.get_child(f"{ns_idx}:SimDtSeconds")
+            raw_val = await dt_node.read_value()
+            return float(raw_val)
+        except Exception:
+            return None
+
+
+def _render_sidebar(
+    opc_client: TCLOpcUaClient,
+    sim_control_available: bool,
+) -> bool:
     """
-    Render sidebar controls for thermostat settings, EMS overrides, step duration, and reset.
+    Render sidebar controls for thermostat settings, EMS overrides, and optional local testing.
 
     Params:
         opc_client: Configured TCLOpcUaClient instance
+        sim_control_available: True when SimulationControl is exposed by the server
     Returns:
         Boolean indicating whether auto-refresh polling is enabled
     Raises:
@@ -268,24 +392,30 @@ def _render_sidebar(opc_client: TCLOpcUaClient) -> bool:
         auto_refresh: bool = st.checkbox("Auto-refresh (1.5s)", value=True)
         new_sp: float = st.number_input("SetpointTemp (°C)", min_value=5.0, max_value=35.0, value=21.0, step=0.5)
         new_db: float = st.number_input("Deadband (°C)", min_value=0.1, max_value=5.0, value=1.0, step=0.1)
-        if st.button("Write Thermostat Settings"):
+        new_scale: int = int(st.number_input("Scale", min_value=0, max_value=10000, value=1, step=1))
+        if st.button("Write Device Settings"):
             try:
-                asyncio.run(opc_client.write_thermostat_settings(new_sp, new_db))
-                st.success("Updated SetpointTemp and Deadband.")
+                asyncio.run(opc_client.write_device_settings(new_sp, new_db, new_scale))
+                st.success("Updated SetpointTemp, Deadband, and Scale.")
             except Exception as exc:
                 st.error(f"Write failed: {exc}")
 
         st.divider()
         selected_mode: int = st.selectbox("EMS Mode", options=[0, 1, 2], format_func=lambda m: EMS_LABELS[m])
-        duration_sec: int = st.number_input("EMS Duration (s)", min_value=0, max_value=7200, value=900, step=300)
+        duration_sec: int = int(st.number_input("EMS Duration (s)", min_value=0, max_value=7200, value=900, step=300))
         if st.button("Send SetEMSMode RPC"):
             try:
-                accepted: bool = asyncio.run(opc_client.invoke_set_ems_mode(selected_mode, int(duration_sec)))
-                st.success(f"Accepted: {EMS_LABELS[selected_mode]}") if accepted else st.warning("Rejected by safety logic.")
+                accepted, msg = asyncio.run(opc_client.invoke_set_ems_mode(selected_mode, duration_sec))
+                st.success(msg) if accepted else st.warning(msg)
             except Exception as exc:
                 st.error(f"RPC failed: {exc}")
 
         st.divider()
+        st.subheader("Local SimulationControl")
+        if not sim_control_available:
+            st.caption("Disabled on server (set TCL_ENABLE_SIM_CONTROL=true for local testing).")
+            return auto_refresh
+
         step_dt: float = st.number_input("Step Duration (s)", min_value=1.0, max_value=3600.0, value=900.0, step=60.0)
         if st.button("Update SimDtSeconds"):
             try:
@@ -296,12 +426,11 @@ def _render_sidebar(opc_client: TCLOpcUaClient) -> bool:
 
         if st.button("Trigger Single Step RPC"):
             try:
-                pwr, eng = asyncio.run(opc_client.invoke_step(step_dt))
-                st.info(f"Step: {pwr:.2f} kW, {eng:.4f} kWh")
+                ok, msg = asyncio.run(opc_client.invoke_step(step_dt))
+                st.info(msg) if ok else st.warning(msg)
             except Exception as exc:
                 st.error(f"Step RPC failed: {exc}")
 
-        st.divider()
         st.subheader("Reset & Environment")
         reset_params: Dict[str, float] = {
             "nominal_power_kw": st.number_input("NominalPower (kW)", min_value=0.1, max_value=50.0, value=2.0, step=0.5),
@@ -314,24 +443,41 @@ def _render_sidebar(opc_client: TCLOpcUaClient) -> bool:
         }
         if st.button("Reset Simulation"):
             try:
-                if asyncio.run(opc_client.invoke_reset_simulation(reset_params)):
+                ok, msg = asyncio.run(opc_client.invoke_reset_simulation(reset_params))
+                if ok:
                     st.session_state["history"] = []
                     st.session_state["tick_history"] = []
-                    st.success("Simulation reset with new parameters.")
+                    st.success(msg)
                 else:
-                    st.warning("Reset rejected: verify parameter bounds.")
+                    st.warning(msg)
             except Exception as exc:
                 st.error(f"Reset RPC failed: {exc}")
 
     return auto_refresh
 
 
-def _render_simulation_control_status(
+def _format_sim_time(value: Any) -> str:
+    """
+    Format an OPC UA SimulationTime value as an ISO-8601 string.
+
+    Params:
+        value: Datetime or raw value read from SimulationTime
+    Returns:
+        Formatted ISO timestamp string
+    Raises:
+        None
+    """
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value) if value is not None else ""
+
+
+def _render_sync_status(
     data: Dict[str, Any],
     tickgen_data: Optional[Dict[str, Any]],
 ) -> None:
     """
-    Render the SimulationControl status panel showing TickGen synchronization and tick payload.
+    Render TickGen synchronization status and optional SimulationControl metadata.
 
     Params:
         data: Telemetry dictionary read from the TCL OPC UA server
@@ -341,23 +487,25 @@ def _render_simulation_control_status(
     Raises:
         None
     """
-    st.subheader("Simulation Control & TickGen Reception Status")
-    last_tick: int = int(data.get("LastProcessedTick", 0))
-    sim_time_raw: str = str(data.get("LastSimulationTime", "")).strip()
-    sim_dt_sec: float = float(data.get("SimDtSeconds", 0.0))
+    st.subheader("TickGen Synchronization & Control Status")
+    connected: bool = bool(data.get("TickGenConnected", False))
+    sim_time_str: str = _format_sim_time(data.get("SimulationTime"))
+    sim_dt_sec: Optional[float] = data.get("SimDtSeconds")
 
-    if last_tick > 0:
-        st.success(f"Receiving ticks from TickGen — TCL processed Tick #{last_tick}")
+    if connected:
+        st.success("Connected to TickGen via shared discovery network.")
     else:
-        st.info("Connected to SimulationControl — Waiting for TickGen to emit Tick #1 (LastProcessedTick = 0)")
+        st.warning("Disconnected from TickGen — waiting for discovery or TickGen startup.")
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Last Processed Tick", f"#{last_tick}" if last_tick > 0 else "0 (Idle)")
-    c2.metric("Tick Simulation Time", sim_time_raw if sim_time_raw else "Awaiting Tick #1")
-    c3.metric("Simulated Step (dt)", f"{sim_dt_sec:.0f} s", f"{sim_dt_sec / 60.0:.1f} min / tick")
-    c4.metric("Last Tick Energy", f"{float(data['EnergyTick']):.4f} kWh")
+    c1.metric("TickGen Link", "Connected" if connected else "Disconnected")
+    c2.metric("Simulation Time", sim_time_str if sim_time_str else "N/A")
+    c3.metric("Last Tick Energy", f"{float(data['EnergyTickKwh']):.4f} kWh")
+    c4.metric(
+        "Local SimControl",
+        f"Enabled ({sim_dt_sec:.0f}s)" if sim_dt_sec is not None else "Disabled (Prod)",
+    )
 
-    # Display upstream TickGen generator status when reachable on the shared network
     if tickgen_data is not None:
         tg_tick: int = int(tickgen_data.get("CurrentTick", 0))
         tg_running: bool = bool(tickgen_data.get("Running", False))
@@ -373,51 +521,54 @@ def _render_simulation_control_status(
         )
 
 
-def _update_and_render_tick_log(data: Dict[str, Any]) -> None:
+def _update_and_render_tick_log(
+    data: Dict[str, Any],
+    tickgen_data: Optional[Dict[str, Any]],
+) -> None:
     """
-    Record each newly received TickGen tick and display a structured log table.
+    Record each new simulation timestamp update and render a structured tick history table.
 
     Params:
         data: Telemetry dictionary read from the TCL OPC UA server
+        tickgen_data: Optional status dictionary read directly from TickGen
     Returns:
         None
     Raises:
         None
     """
-    last_tick: int = int(data.get("LastProcessedTick", 0))
-    if last_tick == 0:
-        st.session_state["tick_history"] = []
-        return
-
+    sim_time_str: str = _format_sim_time(data.get("SimulationTime"))
     tick_history: List[Dict[str, Any]] = st.session_state["tick_history"]
-    recorded_ticks = {row["Tick #"] for row in tick_history}
-    if last_tick not in recorded_ticks:
+    recorded_times = {row["Simulation Time"] for row in tick_history}
+
+    if sim_time_str and sim_time_str not in recorded_times:
+        tg_tick = tickgen_data.get("CurrentTick") if tickgen_data else None
         tick_history.append(
             {
-                "Tick #": last_tick,
-                "Simulation Time": str(data.get("LastSimulationTime", "")) or "-",
+                "TickGen #": int(tg_tick) if tg_tick is not None else "-",
+                "Simulation Time": sim_time_str,
                 "Received At": data["timestamp"],
-                "dt (s)": float(data["SimDtSeconds"]),
                 "Zone Temp (°C)": round(float(data["CurrentTemp"]), 2),
                 "Heater": "ON" if data["IsActive"] else "OFF",
-                "Power (kW)": round(float(data["CurrentPower"]), 2),
-                "Tick Energy (kWh)": round(float(data["EnergyTick"]), 4),
-                "EMS Mode": EMS_LABELS.get(int(data["EMSMode"]), "UNKNOWN"),
+                "Power (kW)": round(float(data["Power"]), 3),
+                "ExpectedPower (kW)": round(float(data["ExpectedPower"]), 3),
+                "Scale": int(data["Scale"]),
+                "Tick Energy (kWh)": round(float(data["EnergyTickKwh"]), 4),
+                "EMS Mode": str(data.get("EMSModeName", EMS_LABELS.get(int(data["EMSMode"]), "UNKNOWN"))),
             }
         )
         st.session_state["tick_history"] = tick_history[-50:]
 
-    with st.expander("Received TickGen Messages & TCL Step Responses", expanded=True):
+    with st.expander("Recorded TCL Simulation Updates", expanded=True):
         if st.session_state["tick_history"]:
             tick_df = pd.DataFrame(st.session_state["tick_history"]).iloc[::-1]
             st.dataframe(tick_df, use_container_width=True, hide_index=True)
         else:
-            st.caption("No ticks recorded yet.")
+            st.caption("No simulation updates recorded yet.")
 
 
 def _render_telemetry_and_charts(data: Dict[str, Any]) -> None:
     """
-    Render live TCL KPI metrics and vertically stacked temperature and power charts.
+    Render live TCL KPI metrics, signed Power vs. ExpectedPower, and temperature trends.
 
     Params:
         data: Telemetry dictionary read from the TCL OPC UA server
@@ -430,23 +581,26 @@ def _render_telemetry_and_charts(data: Dict[str, Any]) -> None:
     st.subheader("TCL Device Telemetry")
     df = pd.DataFrame(st.session_state["history"])
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+    col1, col2, col3, col4, col5, col6 = st.columns(6)
     col1.metric("Zone Temp (°C)", f"{data['CurrentTemp']:.2f}", f"Target {data['SetpointTemp']:.1f}°C")
-    col2.metric("Heater Relay", "ON" if data["IsActive"] else "OFF", f"dt={data['SimDtSeconds']:.0f}s")
-    col3.metric("Active Power (kW)", f"{data['CurrentPower']:.2f}", f"Nom {data['NominalPower']:.1f}kW")
-    col4.metric("EMS Mode", EMS_LABELS.get(int(data["EMSMode"]), "UNKNOWN"), f"{data['EMSTimer']:.0f}s left")
-    col5.metric("Total Energy (kWh)", f"{data['TotalEnergy']:.4f}")
+    col2.metric("Heater Relay", "ON" if data["IsActive"] else "OFF", f"Scale x{int(data['Scale'])}")
+    col3.metric("Signed Power (kW)", f"{data['Power']:.2f}", f"Nom {data['NominalPower']:.1f}kW")
+    col4.metric("Expected Next (kW)", f"{data['ExpectedPower']:.2f}", "Next-tick forecast")
+    col5.metric("EMS Mode", str(data["EMSModeName"]), f"{data['EMSTimer']:.0f}s left")
+    col6.metric("Total Energy (kWh)", f"{data['TotalEnergyKwh']:.4f}")
 
     st.subheader("Zone Temperature vs. Setpoint (°C)")
-    st.line_chart(df.set_index("timestamp")[["CurrentTemp", "SetpointTemp", "SafetyMinTemp", "SafetyMaxTemp"]])
+    st.line_chart(
+        df.set_index("timestamp")[["CurrentTemp", "SetpointTemp", "SafetyMinTemp", "SafetyMaxTemp"]]
+    )
 
-    st.subheader("Electrical Power Draw (kW)")
-    st.area_chart(df.set_index("timestamp")[["CurrentPower"]])
+    st.subheader("Signed Electrical Power vs. Expected Next-Tick Power (kW)")
+    st.line_chart(df.set_index("timestamp")[["Power", "ExpectedPower"]])
 
 
 def render_dashboard() -> None:
     """
-    Render the Streamlit user interface for monitoring and controlling the TCL digital twin.
+    Render the Streamlit interface for monitoring and controlling the refactored TCL service.
 
     Params:
         None
@@ -464,21 +618,34 @@ def render_dashboard() -> None:
         st.session_state["tick_history"] = []
 
     config = DashboardConfig(
-        endpoint_url=os.getenv("OPCUA_ENDPOINT", "opc.tcp://tcl:4841/smartgrid/tcl/"),
-        device_name=os.getenv("DEVICE_NAME", "TCLHeatingUnit_01"),
+        endpoint_url=os.getenv(
+            "TCL_ENDPOINT",
+            os.getenv("OPCUA_ENDPOINT", "opc.tcp://tcl:4841/AdaptiveEnergySystem/TCLHeatingUnit"),
+        ),
+        namespace_uri=os.getenv("TCL_NAMESPACE_URI", "urn:AdaptiveEnergySystem"),
+        device_name=os.getenv("TCL_DEVICE_NAME", "TCLHeatingUnit"),
         tickgen_endpoint_url=os.getenv(
             "TICKGEN_ENDPOINT",
             "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen",
         ),
+        client_cert_path=os.getenv("TCL_CLIENT_CERT"),
+        client_key_path=os.getenv("TCL_CLIENT_KEY"),
     )
     opc_client = TCLOpcUaClient(config)
-    auto_refresh: bool = _render_sidebar(opc_client)
 
-    # Poll live OPC UA state with graceful recovery if server is booting
+    # Poll live OPC UA telemetry first so sidebar reflects optional SimulationControl presence
+    data: Optional[Dict[str, Any]] = None
+    fetch_error: Optional[Exception] = None
     try:
-        data: Dict[str, Any] = asyncio.run(opc_client.fetch_telemetry())
+        data = asyncio.run(opc_client.fetch_telemetry())
     except Exception as exc:
-        st.warning(f"Waiting for OPC UA server at {config.endpoint_url} ({exc})")
+        fetch_error = exc
+
+    sim_control_available: bool = bool(data.get("SimControlAvailable", False)) if data else False
+    auto_refresh: bool = _render_sidebar(opc_client, sim_control_available)
+
+    if data is None:
+        st.warning(f"Waiting for OPC UA server at {config.endpoint_url} ({fetch_error})")
         if auto_refresh:
             asyncio.run(asyncio.sleep(1.5))
             st.rerun()
@@ -489,8 +656,8 @@ def render_dashboard() -> None:
     st.session_state["history"].append(data)
     st.session_state["history"] = st.session_state["history"][-120:]
 
-    _render_simulation_control_status(data, tickgen_data)
-    _update_and_render_tick_log(data)
+    _render_sync_status(data, tickgen_data)
+    _update_and_render_tick_log(data, tickgen_data)
     _render_telemetry_and_charts(data)
 
     if auto_refresh:
