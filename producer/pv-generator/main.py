@@ -8,7 +8,6 @@ import os
 from datetime import timezone
 
 from asyncua import Client, Server, ua
-from asyncua.common.methods import uamethod
 
 from pv_anlage import PVAnlage
 
@@ -56,14 +55,19 @@ async def register_at_lds(server: Server, lds_url: str | None) -> None:
 
 async def follow_tickgen(anlage: PVAnlage, nodes: dict, lock: asyncio.Lock) -> None:
     """Abonniert TickGen.CurrentTick und ruft pro Tick anlage.on_tick(...) auf."""
+    last_tick = 0  # bleibt über Reconnects erhalten -> kein Tick wird doppelt gezählt
+    last_sim_time = None
     while True:
         try:
-            queue: asyncio.Queue[int] = asyncio.Queue()
+            queue: asyncio.Queue[int | None] = asyncio.Queue()
 
             class TickHandler:
                 def datachange_notification(self, _node, val, _data):
                     if val is not None:
                         queue.put_nowait(int(val))
+
+                def status_change_notification(self, _status):
+                    queue.put_nowait(None)
 
             async with Client(url=TICKGEN_URL) as client:
                 ns = await client.get_namespace_index(NAMESPACE)
@@ -79,23 +83,33 @@ async def follow_tickgen(anlage: PVAnlage, nodes: dict, lock: asyncio.Lock) -> N
                     await publish_state(anlage, nodes)
                 print(f"[PV] Verbunden mit TickGen ({TICKGEN_URL})", flush=True)
 
-                last_tick = 0
                 while True:
                     try:
                         tick = await asyncio.wait_for(queue.get(), timeout=2.0)
                     except asyncio.TimeoutError:
                         await client.check_connection()
                         continue
+                    if tick is None:
+                        raise ConnectionError("TickGen-Subscription beendet")
                     if tick == 0 or tick == last_tick:
                         continue
+                    if tick < last_tick:
+                        print(f"[PV] TickGen-Reset erkannt (Tick {last_tick} -> {tick})", flush=True)
                     last_tick = tick
 
                     sim_time, tick_min = await client.read_values([time_node, min_node])
                     if sim_time.tzinfo is None:
                         sim_time = sim_time.replace(tzinfo=timezone.utc)
+                    if sim_time == last_sim_time:
+                        # SimulationTime evtl. noch nicht aktualisiert -> kurz nachlesen
+                        await asyncio.sleep(0.05)
+                        sim_time, tick_min = await client.read_values([time_node, min_node])
+                        if sim_time.tzinfo is None:
+                            sim_time = sim_time.replace(tzinfo=timezone.utc)
+                    last_sim_time = sim_time
 
                     async with lock:
-                        anlage.on_tick(sim_time, int(tick_min or 15))
+                        anlage.on_tick(sim_time, float(tick_min or 15.0))
                         await publish_state(anlage, nodes)
 
                     print(
@@ -178,30 +192,34 @@ async def main() -> None:
         ),
     }
 
-    @uamethod
-    async def set_curtailment(_parent, p_limit: float):
+    async def set_curtailment(_parent: ua.NodeId, *arguments: ua.Variant) -> ua.StatusCode:
+        if len(arguments) != 1 or not isinstance(arguments[0].Value, (int, float)) or isinstance(arguments[0].Value, bool):
+            return ua.StatusCode(ua.StatusCodes.BadInvalidArgument)
+        p_limit = float(arguments[0].Value)
         async with lock:
             try:
                 anlage.set_curtailment(p_limit)
-            except ValueError as exc:
-                raise ua.UaStatusCodeError(ua.StatusCodes.BadOutOfRange) from exc
+            except ValueError:
+                return ua.StatusCode(ua.StatusCodes.BadOutOfRange)
             await publish_state(anlage, nodes)
-        print(f"[EMS] SetCurtailment({float(p_limit):.1f} kW) -> aktiv ab nächstem Tick", flush=True)
-        return []
+        print(f"[EMS] SetCurtailment({p_limit:.1f} kW) -> aktiv ab nächstem Tick", flush=True)
+        return ua.StatusCode(ua.StatusCodes.Good)
 
-    @uamethod
-    async def trigger_fault(_parent):
+    async def trigger_fault(_parent: ua.NodeId, *arguments: ua.Variant) -> ua.StatusCode:
+        if arguments:
+            return ua.StatusCode(ua.StatusCodes.BadInvalidArgument)
         async with lock:
             anlage.trigger_fault()
             await publish_state(anlage, nodes)
-        return []
+        return ua.StatusCode(ua.StatusCodes.Good)
 
-    @uamethod
-    async def clear_fault(_parent):
+    async def clear_fault(_parent: ua.NodeId, *arguments: ua.Variant) -> ua.StatusCode:
+        if arguments:
+            return ua.StatusCode(ua.StatusCodes.BadInvalidArgument)
         async with lock:
             anlage.clear_fault()
             await publish_state(anlage, nodes)
-        return []
+        return ua.StatusCode(ua.StatusCodes.Good)
 
     await pv.add_method(
         ua.NodeId("PVGenerator.SetCurtailment", ns),

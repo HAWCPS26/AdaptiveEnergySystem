@@ -39,22 +39,29 @@ class PVAnlage:
         self.available_flexibility: list[float] = [0.0, 0.0]
         self.simulation_time: datetime = datetime(1970, 1, 1, tzinfo=timezone.utc)
         self.tickgen_connected: bool = False
+        self.tick_minutes: float = 15.0  # Länge des letzten Ticks (UR/DR gelten pro 15 Min)
         self._w_est: float = 1.0
 
     def _apply_cut_in(self, kw: float) -> float:
         clamped = max(0.0, min(self.config["P_Max"], kw))
         return 0.0 if clamped < self.config["P_CutIn"] else clamped
 
+    def _ramp_rates(self) -> tuple[float, float]:
+        """UR/DR auf die aktuelle Tick-Länge skaliert (Config gilt pro 15 Min)."""
+        scale = self.tick_minutes / 15.0
+        return self.config["UpRampRate"] * scale, self.config["DownRampRate"] * scale
+
     @property
     def expected_power_kw(self) -> float:
         """Erwartete Einspeiseleistung im nächsten Tick unter aktuellem Limit & Rampen."""
         if self.fault or not self.power_forecast:
             return 0.0
+        ur, dr = self._ramp_rates()
         next_solar = self.power_forecast[0]
         p_ziel = min(next_solar, self.p_limit_kw)
         p_ramped = max(
-            self.current_power_kw - self.config["DownRampRate"],
-            min(p_ziel, self.current_power_kw + self.config["UpRampRate"]),
+            self.current_power_kw - dr,
+            min(p_ziel, self.current_power_kw + ur),
         )
         return round(max(self.config["P_Min"], min(next_solar, p_ramped)), 2)
 
@@ -78,10 +85,13 @@ class PVAnlage:
             self.current_power_kw = 0.0
             self.available_flexibility = [0.0, 0.0]
 
-    def on_tick(self, sim_time: datetime, tick_min: int = 15) -> None:
-        """Berechnet einen Simulationsschritt (Standard: 15 Minuten)."""
+    def on_tick(self, sim_time: datetime, tick_min: float = 15.0) -> None:
+        """Berechnet einen Simulationsschritt (beliebige Dauer in Minuten, Standard: 15)."""
+        if tick_min <= 0:
+            raise ValueError("tick_min muss > 0 sein")
         self.simulation_time = sim_time
-        dt_h = tick_min / 60.0
+        self.tick_minutes = float(tick_min)
+        dt_h = self.tick_minutes / 60.0
         h = hour_of_day(sim_time)
         p_prev = self.current_power_kw
 
@@ -105,8 +115,7 @@ class PVAnlage:
             return
 
         # 3. Zielwert & Rampen-Schritt
-        ur = self.config["UpRampRate"] * (tick_min / 15.0)
-        dr = self.config["DownRampRate"] * (tick_min / 15.0)
+        ur, dr = self._ramp_rates()
         p_ziel = min(p_solar, self.p_limit_kw)
         p_t = min(p_solar, max(p_prev - dr, min(p_ziel, p_prev + ur)))
         self.current_power_kw = max(self.config["P_Min"], p_t)
@@ -129,6 +138,6 @@ class PVAnlage:
             start_stop = self.config["ShutdownCost"]
         self.total_cost += self.config["MaintenanceCost"] * delta_e + start_stop
 
-        flex_down = min(self.current_power_kw - self.config["P_Min"], self.config["DownRampRate"])
-        flex_up = min(max(0.0, self.power_forecast[0] - self.current_power_kw), self.config["UpRampRate"])
+        flex_down = min(self.current_power_kw - self.config["P_Min"], dr)
+        flex_up = min(max(0.0, self.power_forecast[0] - self.current_power_kw), ur)
         self.available_flexibility = [round(flex_down, 2), round(flex_up, 2)]
