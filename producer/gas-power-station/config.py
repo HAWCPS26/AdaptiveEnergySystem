@@ -34,6 +34,8 @@ class StationConfig:
 
     host: str = "0.0.0.0"
     port: int = 4841
+    discovery_url: str | None = None
+    lds_url: str | None = None
     tickgen_url: str = "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen"
     ticks_to_run: int = 96
     retry_seconds: float = 2.0
@@ -52,6 +54,8 @@ class StationConfig:
         config = cls()
         config.host = os.environ.get("GAS_STATION_HOST", config.host)
         config.port = _int_from_env("GAS_STATION_PORT", config.port)
+        config.discovery_url = os.environ.get("GAS_STATION_DISCOVERY_URL")
+        config.lds_url = os.environ.get("LDS_URL")
         config.tickgen_url = os.environ.get("TICKGEN_URL", config.tickgen_url)
         config.ticks_to_run = _int_from_env(
             "GAS_STATION_TICKS_TO_RUN", config.ticks_to_run
@@ -61,6 +65,12 @@ class StationConfig:
             setattr(config, name, _float_from_env(setting, getattr(config, name)))
         config.check()
         return config
+
+    def endpoint_url(self) -> str:
+        """The URL other containers use to reach the station."""
+        if self.discovery_url is not None:
+            return self.discovery_url
+        return f"opc.tcp://{self.host}:{self.port}/AdaptiveEnergySystem/GasPowerStation"
 
     def check(self) -> None:
         """Raise for settings the station cannot work with."""

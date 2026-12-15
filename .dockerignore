@@ -1,6 +1,5 @@
 .git
 .env
-target
 pki
 pki-*
 **/*.log

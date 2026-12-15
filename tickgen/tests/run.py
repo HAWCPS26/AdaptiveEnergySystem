@@ -1,10 +1,4 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = [
-#   "asyncua==2.1.0",
-# ]
-# ///
-"""Run all TickGen tests using the dependencies declared above."""
+"""Run all TickGen tests using the workspace environment."""
 
 import sys
 import unittest

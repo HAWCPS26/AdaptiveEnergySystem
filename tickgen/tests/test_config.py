@@ -22,6 +22,7 @@ class ConfigurationTests(unittest.TestCase):
             "TICKGEN_TICK_INTERVAL_SECONDS": "0.25",
             "TICKGEN_START_DELAY_SECONDS": "2.5",
             "TICKGEN_START_TIME": "2026-01-01T08:00:00Z",
+            "LDS_URL": "opc.tcp://discovery:4845/AdaptiveEnergySystem/Discovery",
         }
         with patch.dict(os.environ, environment, clear=True):
             config = ServerConfig.from_env()
@@ -35,6 +36,7 @@ class ConfigurationTests(unittest.TestCase):
             datetime(2026, 1, 1, 8, tzinfo=timezone.utc),
         )
         self.assertEqual(config.endpoint_url(), environment["TICKGEN_DISCOVERY_URL"])
+        self.assertEqual(config.lds_url, environment["LDS_URL"])
 
     def test_rejects_invalid_environment_values(self) -> None:
         invalid_environments = (

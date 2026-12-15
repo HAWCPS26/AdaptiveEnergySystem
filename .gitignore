@@ -1,8 +1,6 @@
-/target
 /pki
 /pki-*
 pki/
-**/*.rs.bk
 
 # Python
 __pycache__/

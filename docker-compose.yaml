@@ -1,5 +1,5 @@
 # Trick to avoid re-builds
-# Shared application image (used by tickgen, meta, example-server, energy-storage, dl, example_subscriber)
+# Shared application template
 x-app: &app
   image: adaptive-energy-system:latest
   env_file:
@@ -8,7 +8,7 @@ x-app: &app
     - powergrid
 
 # ==============================================================================
-# TCL (Thermostatically Controlled Load) Template — Isolated from Rust Workspace
+# TCL (Thermostatically Controlled Load) Template
 # Other device teams can copy this pattern for standalone Python/custom services.
 # ==============================================================================
 x-tcl-app: &tcl-app
@@ -21,15 +21,23 @@ x-tcl-app: &tcl-app
     - powergrid
 
 services:
-  # --- Core Simulation Infrastructure ---
+
+  discovery:
+    <<: *app
+    command: ["python", "/opt/discovery/main.py"]
+    ports:
+      - "4845:4845"
+
   tickgen:
     <<: *app
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["uv", "run", "--locked", "--no-project", "/opt/tickgen/main.py"]
+    command: ["python", "/opt/tickgen/main.py"]
     ports:
       - "4840:4840"
+    depends_on:
+      - discovery
 
   meta:
     <<: *app
@@ -59,18 +67,35 @@ services:
       - meta
       - tickgen
 
+  aggregator:
+    <<: *app
+    command: ["python", "/opt/aggregator/main.py"]
+    ports:
+      - "4844:4844"
+    depends_on:
+      - tickgen
+      - dl
+      - discovery
+
   dl:
     <<: *app
-    command: ["/usr/local/bin/deferrable_load"]
+    command: ["python", "/opt/load/dl/main.py"]
     ports:
       - "4842:4842"
     depends_on:
       - tickgen
+      - discovery
 
-  example_subscriber:
+  streetlights:
     <<: *app
-    command: ["/usr/local/bin/example_subscriber"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "/opt/load/streetlights/main.py"]
+    ports:
+      - "4846:4846"
     depends_on:
+      - discovery
       - tickgen
 
   # --- TCL Heating Unit & Monitoring UI (load/tcl) ---
@@ -124,6 +149,25 @@ services:
       - powergrid
     depends_on:
       - tickgen
+
+  # --- PV Generator (producer/pv-generator) ---
+  pv-generator:
+    build:
+      context: ./producer/pv-generator
+    init: true
+    ports:
+      - "4847:4847"
+    environment:
+      PV_PORT: "4847"
+      # Profile: summer (Standard) | cloudy | winter | sine
+      PV_PROFILE: ${PV_PROFILE:-summer}
+    env_file:
+      - .env
+    networks:
+      - powergrid
+    depends_on:
+      - tickgen
+      - discovery
 
 networks:
   powergrid:

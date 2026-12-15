@@ -1,6 +1,6 @@
 # Deferrable washing machine
 
-A washing machine that is controlled from the outside over OPC UA.
+A washing machine with autonmous scheduling and external OPC UA controls.
 
 ## Control contract
 
@@ -12,11 +12,33 @@ A washing machine that is controlled from the outside over OPC UA.
 | `Resume` | none | Continues a paused cycle from the same point. |
 | `Stop` | none | Ends a running or paused cycle and discards its progress. |
 
-There is no automatic start. If no EMS calls `Start`, the machine stays `Idle`.
+## Automatic schedule
+
+The machine selects the next feasible 08:00 or 17:00 finish-by deadline. Its
+latest safe start is 90 minutes before that deadline. The actual start is
+randomized within a two-hour window before the latest safe start, so the cycle
+always remains able to finish on time. If a deadline is already infeasible, the
+scheduler moves to the next target, including the following day.
+
+An external `Start` cancels the pending autonomous schedule. `Pause`, `Resume`,
+and `Stop` remain available for externally driven cycles and automatic cycles.
+
+## Running
+
+```sh
+uv run --locked --package deferrable-load main.py
+```
+
+The endpoint defaults to
+`opc.tcp://127.0.0.1:4842/AdaptiveEnergySystem/DeferrableLoad`. Configuration
+uses `DL_APPLICATION_URI`, `DL_HOST`, `DL_PORT`, `DL_ENDPOINT_PATH`,
+`DL_DISCOVERY_URL`, `DL_PKI_DIR`, `DL_CLIENT_PKI_DIR`, and `LDS_URL`
+environment variables. TickGen is discovered through the LDS. Set a unique
+application URI for each appliance. `DL_LOG_LEVEL` controls logging.
 
 ## Cycle model
 
-| Phase | Duration | Average power | Energy |
+| Phase | Duration | Average power draw | Energy |
 |---|---:|---:|---:|
 | Fill & pre-wash | 10 min | 0.10 kW | 0.017 kWh |
 | Heat & wash | 20 min | 2.00 kW | 0.667 kWh |
@@ -51,11 +73,18 @@ Object `DeferrableLoad`:
 | `CycleElapsedMinutes` | `Double` | Simulated minutes completed in the cycle |
 | `CycleRemainingMinutes` | `Double` | Simulated minutes left |
 | `ProgressPercent` | `Double` | 0 to 100 |
-| `CurrentPowerKw` | `Double` | Average power over the latest tick |
-| `EnergyDeliveredKwh` | `Double` | Energy consumed by the current or last cycle |
-| `CycleEnergyKwh` | `Double` | Nominal energy of a complete cycle |
+| `Power` | `Double` | Signed average power over the latest tick in kW; negative while consuming |
+| `ExpectedPower` | `Double` | Signed expected average power over the next tick in kW; negative while consuming |
+| `Scale` | `Int32` | Writable integer multiplier applied to the `Power` and `ExpectedPower` magnitudes; defaults to 1 |
+| `EnergyDeliveredKwh` | `Double` | Energy consumed by the current or last cycle, as a positive magnitude |
+| `CycleEnergyKwh` | `Double` | Nominal energy of a complete cycle, as a positive magnitude |
 | `SimulationTime` | `DateTime` | Last processed simulation time |
 | `TickGenConnected` | `Boolean` | Whether the appliance is subscribed to TickGen |
+
+> **Sign convention:** The washing machine is a consumer. `Power` and
+> `ExpectedPower` are negative, so the power aggregator subtracts them from
+> generation. `EnergyDeliveredKwh` and `CycleEnergyKwh` remain positive
+> magnitudes of the energy consumed.
 
 ## Sources for the cycle model
 

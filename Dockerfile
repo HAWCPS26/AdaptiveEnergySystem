@@ -1,36 +1,38 @@
-# Build the Rust applications together to share compilation work.
-FROM rust:bookworm AS builder
-WORKDIR /app
-COPY Cargo.toml Cargo.lock ./
-COPY example_subscriber ./example_subscriber
-COPY load ./load
-RUN cargo build --release --workspace
-
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /usr/local/bin/
 RUN useradd --create-home sim
-COPY --from=builder /app/target/release/example_subscriber /usr/local/bin/example_subscriber
-COPY --from=builder /app/target/release/deferrable_load /usr/local/bin/deferrable_load
-COPY tickgen/main.py tickgen/main.py.lock /opt/tickgen/
+COPY pyproject.toml uv.lock /opt/
+
+# framework
+COPY framework/pyproject.toml framework/README.md /opt/framework/
+COPY framework/aes_opcua /opt/framework/aes_opcua
+# tickgen
+COPY tickgen/pyproject.toml tickgen/main.py tickgen/README.md /opt/tickgen/
 COPY tickgen/tickgen /opt/tickgen/tickgen
-COPY meta_server/main.py /opt/meta_server/main.py
-COPY tickgen/main.py.lock /opt/meta_server/main.py.lock
-COPY meta_server/meta_server /opt/meta_server/meta_server
-COPY example_server/main.py /opt/example_server/main.py
-COPY tickgen/main.py.lock /opt/example_server/main.py.lock
-COPY example_server/example_server /opt/example_server/example_server
-COPY energystorage/main.py tickgen/main.py.lock /opt/energystorage/
-COPY energystorage/energystorage /opt/energystorage/energystorage
-ENV UV_CACHE_DIR=/opt/uv-cache
-RUN uv sync --locked --script /opt/tickgen/main.py \
-    && uv sync --locked --script /opt/meta_server/main.py \
-    && uv sync --locked --script /opt/example_server/main.py \
-    && uv sync --locked --script /opt/energystorage/main.py \
-    && chmod -R a+rX /opt/tickgen \
-    && chmod -R a+rX /opt/meta_server \
-    && chmod -R a+rX /opt/example_server \
-    && chmod -R a+rX /opt/energystorage \
-    && chown -R sim:sim /opt/uv-cache
+# aggregator
+COPY aggregator/pyproject.toml aggregator/main.py aggregator/README.md /opt/aggregator/
+COPY aggregator/power_aggregator /opt/aggregator/power_aggregator
+# discovery
+COPY discovery/pyproject.toml discovery/main.py discovery/README.md /opt/discovery/
+COPY discovery/local_discovery /opt/discovery/local_discovery
+# load/dl
+COPY load/dl/pyproject.toml load/dl/main.py load/dl/README.md /opt/load/dl/
+COPY load/dl/deferrable_load /opt/load/dl/deferrable_load
+# load/streetlights
+COPY load/streetlights/pyproject.toml load/streetlights/main.py load/streetlights/README.md /opt/load/streetlights/
+COPY load/streetlights/src /opt/load/streetlights/src
+#energystorage
+COPY energystorage/pyproject.toml energystorage/main.py energystorage/README.md /opt/energystorage
+COPY energystorage/src /opt/energystorage/src
+#meta
+COPY meta_server/pyproject.toml meta_server/main.py meta_server/README.md /opt/meta_server
+COPY meta_server/src /opt/meta_server/src
+
+WORKDIR /opt
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+RUN uv sync --locked --package aes-opcua --package tickgen --package deferrable-load --package power-aggregator --package local-discovery-server --package streetlights \
+    && chmod -R a+rX /opt/framework /opt/tickgen /opt/load/dl /opt/load/streetlights /opt/aggregator /opt/discovery
+ENV PATH="/opt/venv/bin:${PATH}"
 USER sim
 WORKDIR /home/sim
-CMD ["uv", "run", "--locked", "--no-project", "/opt/tickgen/main.py"]
+CMD ["python", "/opt/tickgen/main.py"]

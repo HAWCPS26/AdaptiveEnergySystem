@@ -32,7 +32,5 @@ Agents should monitor `CurrentTick` and then read the other values to react. Its
 ## Checks
 
 ```sh
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+uv run --locked --package tickgen tests/run.py
 ```
