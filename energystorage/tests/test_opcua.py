@@ -4,16 +4,19 @@ import asyncio
 import socket
 import unittest
 
+from aes_opcua import EndpointConfig, find_server_url
 from asyncua import Client, Node, ua
 
 from energystorage import EnergyStorageServer, ServerConfig
 from energystorage.constants import (
+    APPLICATION_URI,
     BASIC_ENERGY_STORAGE_TYPE_ID,
     ENERGY_STORAGE_TYPE_ID,
     NAMESPACE_URI,
     TIMED_ENERGY_STORAGE_TYPE_ID,
 )
 from energystorage.model import EnergyStorageType
+from local_discovery import DiscoveryServer
 from meta_server import MetaServer, ServerConfig as MetaServerConfig
 from tickgen import ServerConfig as TickGenConfig, TickGenServer
 
@@ -26,6 +29,19 @@ def unused_port() -> int:
 
 class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
+        discovery_port = unused_port()
+        self.discovery_url = (
+            f"opc.tcp://127.0.0.1:{discovery_port}/AdaptiveEnergySystem/Discovery"
+        )
+        self.discovery = DiscoveryServer(
+            EndpointConfig(
+                host="127.0.0.1",
+                port=discovery_port,
+                discovery_url=self.discovery_url,
+            )
+        )
+        await self.discovery.setup()
+        await self.discovery.start_server()
         self.meta_port = unused_port()
         self.tickgen_port = unused_port()
         self.port = unused_port()
@@ -50,6 +66,7 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
                 host="127.0.0.1",
                 port=self.tickgen_port,
                 discovery_url=self.tickgen_url,
+                lds_url=self.discovery_url,
                 tick_interval=0.15,
             )
         )
@@ -63,16 +80,17 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
                 host="127.0.0.1",
                 port=self.port,
                 discovery_url=self.url,
+                lds_url=self.discovery_url,
                 meta_server_url=self.meta_url,
-                tickgen_url=self.tickgen_url,
             )
         )
         await self.storage_server.setup()
         await self.storage_server.start_server()
+        self.storage_server.start_sync()
         self.client = Client(self.url)
         await self.client.connect()
         self.ns = await self.client.get_namespace_index(NAMESPACE_URI)
-        await asyncio.wait_for(self.storage_server._tickgen_connected.wait(), timeout=3)
+        await asyncio.wait_for(self.storage_server._tickgen_connected.wait(), timeout=10)
 
     async def asyncTearDown(self) -> None:
         await self.client.disconnect()
@@ -80,6 +98,7 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
         await self.tickgen_client.disconnect()
         await self.tickgen.stop()
         await self.meta_server.stop()
+        await self.discovery.stop()
 
     def node(self, identifier: int | str) -> Node:
         return self.client.get_node(ua.NodeId(identifier, self.ns))
@@ -117,6 +136,16 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
 
         return await asyncio.wait_for(wait_for_update(), timeout=3)
+
+    async def test_registers_with_local_discovery_server(self) -> None:
+        async def lookup() -> str:
+            while True:
+                try:
+                    return await find_server_url(self.discovery_url, APPLICATION_URI)
+                except LookupError:
+                    await asyncio.sleep(0.05)
+
+        self.assertEqual(await asyncio.wait_for(lookup(), timeout=5), self.url)
 
     async def test_type_hierarchy_and_product_instances_are_published(self) -> None:
         base_type = self.node(ENERGY_STORAGE_TYPE_ID)
@@ -215,8 +244,8 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
             ua.Variant(979.0, ua.VariantType.Double),
         )
         self.assertEqual(await energy_stored.read_value(), 0.0)
-        self.assertEqual(await power.read_value(), 979.0)
-        self.assertEqual(await expected_power.read_value(), 979.0)
+        self.assertEqual(await power.read_value(), -979.0)
+        self.assertEqual(await expected_power.read_value(), 0.0)
         await self.start_ticks()
         charged_state = await self.wait_for_tick_write(
             energy_stored,
@@ -224,7 +253,7 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(charged_state.Value.Value, 244.75)
         self.assertEqual(await power.read_value(), 0.0)
-        self.assertEqual(await expected_power.read_value(), 0.0)
+        self.assertEqual(await expected_power.read_value(), -979.0)
 
         first_power_update = await power.read_data_value()
         first_expected_update = await expected_power.read_data_value()
@@ -250,8 +279,8 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
             f"{self.ns}:Discharge",
             ua.Variant(100.0, ua.VariantType.Double),
         )
-        self.assertEqual(await power.read_value(), -100.0)
-        self.assertEqual(await expected_power.read_value(), -100.0)
+        self.assertEqual(await power.read_value(), 100.0)
+        self.assertEqual(await expected_power.read_value(), 0.0)
         before_discharge = await energy_stored.read_data_value()
         await self.start_ticks()
         discharged_state = await self.wait_for_tick_write(
@@ -260,7 +289,7 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(discharged_state.Value.Value, 219.75)
         self.assertEqual(await power.read_value(), 0.0)
-        self.assertEqual(await expected_power.read_value(), 0.0)
+        self.assertEqual(await expected_power.read_value(), 100.0)
 
     async def test_multiple_method_calls_accumulate_before_tick(self) -> None:
         storage = await self.child(
@@ -283,8 +312,8 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
             f"{self.ns}:Discharge",
             ua.Variant(50.0, ua.VariantType.Double),
         )
-        self.assertEqual(await power.read_value(), 250.0)
-        self.assertEqual(await expected_power.read_value(), 250.0)
+        self.assertEqual(await power.read_value(), -250.0)
+        self.assertEqual(await expected_power.read_value(), 0.0)
 
         before_tick = await energy_stored.read_data_value()
         await self.start_ticks()
@@ -294,7 +323,7 @@ class EnergyStorageOpcUaTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(applied_state.Value.Value, 62.5)
         self.assertEqual(await power.read_value(), 0.0)
-        self.assertEqual(await expected_power.read_value(), 0.0)
+        self.assertEqual(await expected_power.read_value(), -250.0)
 
     async def test_timed_vehicle_exposes_reserve_and_enforces_it(self) -> None:
         storage = await self.child(

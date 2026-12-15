@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from enum import Enum
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TICK_HOURS = 0.25
 
 
 class EnergyStorageType(Enum):
@@ -62,7 +67,18 @@ _SPECIFICATIONS: dict[EnergyStorageType, StorageSpecification] = {
 
 
 class EnergyStorage:
-    """A storage asset that applies queued power on each simulation tick."""
+    """A storage asset driven by per-tick power commands.
+
+    ``power`` is the power for the running tick: commands received during the
+    tick add up and change it immediately. When the next tick arrives, ``power``
+    is applied for the duration of the tick that just ended, copied into
+    ``expected_power`` (the project's convention: the next tick is expected to
+    repeat the last one), and reset to zero, so every tick needs new commands.
+
+    Both values are relative to the grid: negative while charging (drawing from
+    the grid), positive while discharging. Internally, power is kept from the
+    storage's view, positive while charging.
+    """
 
     def __init__(self, storage_type: EnergyStorageType) -> None:
         self.storage_type = storage_type
@@ -71,6 +87,7 @@ class EnergyStorage:
         self._requested_power_kw = 0.0
         self._power_kw = 0.0
         self._expected_power_kw = 0.0
+        self._tick_hours = DEFAULT_TICK_HOURS
 
     @property
     def capacity(self) -> float:
@@ -90,55 +107,76 @@ class EnergyStorage:
 
     @property
     def power(self) -> float:
-        """Return signed power: positive when charging, negative when discharging."""
-        return self._power_kw
+        """Grid-relative power of the running tick; negative while charging."""
+        return _to_grid(self._power_kw)
 
     @property
     def expected_power(self) -> float:
-        return self._expected_power_kw
+        """Grid-relative power the last tick ended with; negative while charging."""
+        return _to_grid(self._expected_power_kw)
+
+    @property
+    def tick_hours(self) -> float:
+        """Duration assumed for the running tick when limiting power."""
+        return self._tick_hours
 
     @property
     def state_of_charge(self) -> float:
         return self._energy_stored / self.capacity * 100.0
 
+    def set_tick_duration(self, duration_hours: float) -> None:
+        """Set the tick duration used to limit power by the stored energy."""
+        _validate_duration(duration_hours)
+        self._tick_hours = duration_hours
+        if self._requested_power_kw:
+            self._update_plan()
+
     def schedule_charge(self, power_kw: float) -> None:
-        """Add charging power to the setpoint queued for the next tick."""
+        """Add charging power to the running tick."""
         _validate_power(power_kw)
-        if power_kw <= self.max_charge:
-            self._add_power(power_kw)
+        self._requested_power_kw += power_kw
+        self._update_plan()
 
     def schedule_discharge(self, power_kw: float) -> None:
-        """Add discharge power to the next tick's setpoint as a negative value."""
+        """Add discharging power to the running tick as a negative value."""
         _validate_power(power_kw)
-        if power_kw <= self.max_discharge:
-            self._add_power(-power_kw)
+        self._requested_power_kw -= power_kw
+        self._update_plan()
 
     def apply_tick(self, duration_hours: float) -> float:
-        """Apply queued power for one simulated period and reset both power values."""
+        """Apply the running power for the tick that just ended, then reset it.
+
+        The power is copied into ``expected_power`` before the reset. Returns the
+        transferred energy as a positive magnitude in kWh.
+        """
         _validate_duration(duration_hours)
         before = self._energy_stored
-        energy_change = self._power_kw * duration_hours
-        if energy_change > 0.0:
-            self._energy_stored = min(self.capacity, before + energy_change)
-        elif energy_change < 0.0 and before > self.minimum_energy:
-            self._energy_stored = max(self.minimum_energy, before + energy_change)
+        power = self._limit(self._power_kw, duration_hours)
+        self._energy_stored = before + power * duration_hours
         transferred = abs(self._energy_stored - before)
-        self._set_power(0.0)
+        self._expected_power_kw = self._power_kw
+        self._requested_power_kw = 0.0
+        self._power_kw = 0.0
+        # logger.info(
+        #     "%s tick: %.2f -> %.2f kWh at %.2f kW",
+        #     self.storage_type.value,
+        #     before,
+        #     self._energy_stored,
+        #     power,
+        # )
         return transferred
 
-    def _set_power(self, power_kw: float) -> None:
-        self._requested_power_kw = power_kw
-        self._power_kw = power_kw
-        self._expected_power_kw = power_kw
+    def _update_plan(self) -> None:
+        self._power_kw = self._limit(self._requested_power_kw, self._tick_hours)
 
-    def _add_power(self, power_kw: float) -> None:
-        self._requested_power_kw += power_kw
-        power = min(
-            self.max_charge,
-            max(-self.max_discharge, self._requested_power_kw),
-        )
-        self._power_kw = power
-        self._expected_power_kw = power
+    def _limit(self, power_kw: float, duration_hours: float) -> float:
+        """Limit power by the rating and by what the storage can take or give."""
+        power = min(self.max_charge, max(-self.max_discharge, power_kw))
+        if duration_hours <= 0.0:
+            return power
+        headroom = max(0.0, self.capacity - self._energy_stored) / duration_hours
+        reserve = max(0.0, self._energy_stored - self.minimum_energy) / duration_hours
+        return min(headroom, max(-reserve, power))
 
     @property
     def minimum_energy(self) -> float:
@@ -171,6 +209,11 @@ def create_storage(storage_type: EnergyStorageType) -> EnergyStorage:
     if specification.kind == "timed":
         return TimedEnergyStorage(storage_type)
     return EnergyStorage(storage_type)
+
+
+def _to_grid(storage_power_kw: float) -> float:
+    """Convert storage-side power (charging positive) to the grid's view."""
+    return -storage_power_kw if storage_power_kw else 0.0
 
 
 def _validate_power(power_kw: float) -> None:

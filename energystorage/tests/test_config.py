@@ -17,8 +17,8 @@ class ServerConfigTests(unittest.TestCase):
             "opc.tcp://127.0.0.1:4850/AdaptiveEnergySystem/MetaServer",
         )
         self.assertEqual(
-            config.tickgen_url,
-            "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen",
+            config.lds_url,
+            "opc.tcp://127.0.0.1:4845/AdaptiveEnergySystem/Discovery",
         )
         self.assertEqual(
             config.endpoint_url(),
@@ -35,7 +35,7 @@ class ServerConfigTests(unittest.TestCase):
                     "opc.tcp://storage:14848/AdaptiveEnergySystem/EnergyStorage"
                 ),
                 "META_SERVER_URL": "opc.tcp://meta:4850/AdaptiveEnergySystem/MetaServer",
-                "TICKGEN_URL": "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen",
+                "LDS_URL": "opc.tcp://discovery:4845/AdaptiveEnergySystem/Discovery",
             },
             clear=True,
         ):
@@ -47,8 +47,8 @@ class ServerConfigTests(unittest.TestCase):
             "opc.tcp://meta:4850/AdaptiveEnergySystem/MetaServer",
         )
         self.assertEqual(
-            config.tickgen_url,
-            "opc.tcp://tickgen:4840/AdaptiveEnergySystem/TickGen",
+            config.lds_url,
+            "opc.tcp://discovery:4845/AdaptiveEnergySystem/Discovery",
         )
         self.assertEqual(
             config.endpoint_url(),

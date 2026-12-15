@@ -1,28 +1,19 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["asyncua==2.1.0"]
-# ///
-"""Run EnergyStorage with dependencies supplied by uv's PEP 723 support."""
+"""Run EnergyStorage as part of the Adaptive Energy System workspace."""
 
 import asyncio
 import logging
 import os
-import signal
 
+from aes_opcua import run_service
 from energystorage import EnergyStorageServer, ServerConfig
 
 
 async def main() -> None:
     server = EnergyStorageServer(ServerConfig.from_env())
     await server.setup()
-
-    loop = asyncio.get_running_loop()
-    for signal_number in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(signal_number, server.request_stop)
-        except (NotImplementedError, RuntimeError):
-            pass
-    await server.run()
+    await server.start_server()
+    server.start_sync()
+    await run_service(server)
 
 
 if __name__ == "__main__":

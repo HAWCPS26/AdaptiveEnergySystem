@@ -5,11 +5,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from .constants import (
-    DEFAULT_ENDPOINT_PATH,
-    DEFAULT_META_SERVER_URL,
-    DEFAULT_TICKGEN_URL,
-)
+from aes_opcua import DEFAULT_LDS_URL, EndpointConfig
+
+from .constants import DEFAULT_ENDPOINT_PATH, DEFAULT_META_SERVER_URL
 
 
 class ConfigurationError(ValueError):
@@ -17,13 +15,10 @@ class ConfigurationError(ValueError):
 
 
 @dataclass(slots=True)
-class ServerConfig:
-    host: str = "127.0.0.1"
+class ServerConfig(EndpointConfig):
     port: int = 4848
     endpoint_path: str = DEFAULT_ENDPOINT_PATH
-    discovery_url: str | None = None
     meta_server_url: str = DEFAULT_META_SERVER_URL
-    tickgen_url: str = DEFAULT_TICKGEN_URL
 
     @classmethod
     def from_env(cls) -> ServerConfig:
@@ -45,15 +40,10 @@ class ServerConfig:
             "META_SERVER_URL",
             config.meta_server_url,
         )
-        config.tickgen_url = os.environ.get("TICKGEN_URL", config.tickgen_url)
+        config.lds_url = os.environ.get("LDS_URL", DEFAULT_LDS_URL)
         if not config.endpoint_path.startswith("/"):
             raise ConfigurationError("ENERGY_STORAGE_ENDPOINT_PATH must start with '/'")
         return config
-
-    def endpoint_url(self) -> str:
-        if self.discovery_url is not None:
-            return self.discovery_url
-        return f"opc.tcp://{self.host}:{self.port}{self.endpoint_path}"
 
 
 def _parse_port(value: str | None, default: int) -> int:

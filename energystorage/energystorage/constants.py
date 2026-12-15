@@ -5,7 +5,6 @@ APPLICATION_URI = "urn:AdaptiveEnergySystem:EnergyStorage"
 SOFTWARE_VERSION = "0.1.0"
 DEFAULT_ENDPOINT_PATH = "/AdaptiveEnergySystem/EnergyStorage"
 DEFAULT_META_SERVER_URL = "opc.tcp://127.0.0.1:4850/AdaptiveEnergySystem/MetaServer"
-DEFAULT_TICKGEN_URL = "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen"
 KILOWATT_DATA_TYPE_NAME = "Kilowatt"
 KILOWATT_HOUR_DATA_TYPE_NAME = "KilowattHour"
 

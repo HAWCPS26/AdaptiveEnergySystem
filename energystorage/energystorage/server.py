@@ -7,7 +7,8 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from asyncua import Client, Node, Server, ua, uamethod
+from aes_opcua import OpcUaService, TickGenClient
+from asyncua import Client, Node, ua, uamethod
 
 from .config import ServerConfig
 from .constants import (
@@ -24,7 +25,7 @@ from .constants import (
     TIMED_ENERGY_STORAGE_TYPE_ID,
     VW_ID3_TYPE_ID,
 )
-from .model import EnergyStorage, EnergyStorageType, create_storage
+from .model import DEFAULT_TICK_HOURS, EnergyStorage, EnergyStorageType, create_storage
 
 logger = logging.getLogger(__name__)
 CONNECT_RETRY_SECONDS = 1.0
@@ -45,72 +46,31 @@ class ImportedDataType:
     base_type: ua.NodeId
 
 
-class _TickNotifications:
-    def __init__(self) -> None:
-        self.queue: asyncio.Queue[int | None] = asyncio.Queue()
-        self.initial = asyncio.Event()
-        self.last_tick: int | None = None
-
-    def status_change_notification(self, status: object) -> None:
-        self.queue.put_nowait(None)
-
-    def datachange_notification(
-        self,
-        node: object,
-        value: int | float,
-        data: object,
-    ) -> None:
-        if self.last_tick is None:
-            self.last_tick = value
-            self.initial.set()
-        elif value != self.last_tick:
-            self.last_tick = value
-            if value:
-                self.queue.put_nowait(value)
-
-
-class EnergyStorageServer:
+class EnergyStorageServer(OpcUaService):
     """Publish the notebook's energy-storage types, assets, and OPC UA methods."""
 
+    APPLICATION_URI = APPLICATION_URI
+    SERVER_NAME = "Adaptive Energy System EnergyStorage"
+    PRODUCT_NAME = "EnergyStorage"
+    SOFTWARE_VERSION = SOFTWARE_VERSION
+    NAMESPACE = NAMESPACE_URI
+
     def __init__(self, config: ServerConfig) -> None:
-        self.config = config
-        self.server = Server()
-        self.ns = 0
+        super().__init__(config)
         self.kilowatt_node_id = ua.NodeId()
         self.kilowatt_hour_node_id = ua.NodeId()
         self.storages: dict[EnergyStorageType, EnergyStorage] = {}
         self.storage_nodes: dict[EnergyStorageType, Node] = {}
         self._method_handlers: list[_StorageMethodHandler] = []
-        self._stopped = asyncio.Event()
         self._tickgen_connected = asyncio.Event()
-        self._tick_task: asyncio.Task[None] | None = None
-        self._started = False
+        self._last_tick: int | None = None
+        self._tick_hours = DEFAULT_TICK_HOURS
+        self._sync_started = False
 
-    async def setup(self) -> None:
-        """Initialize the endpoint and address space without opening the listener."""
-        await self.server.init()
-        await self.server.set_application_uri(APPLICATION_URI)
-        self.server.product_uri = APPLICATION_URI
-        self.server.set_server_name("Adaptive Energy System EnergyStorage")
-        self.server.application_type = ua.ApplicationType.Server
-        await self.server.set_build_info(
-            APPLICATION_URI,
-            "Adaptive Energy System",
-            "EnergyStorage",
-            SOFTWARE_VERSION,
-            "1",
-            datetime.now(timezone.utc),
-        )
-        self.server.set_endpoint(self.config.endpoint_url())
-        self.server.socket_address = (self.config.host, self.config.port)
-        self.server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
-        self.server.set_identity_tokens([ua.AnonymousIdentityToken])
-        self.server.set_match_discovery_endpoint_url(False)
-        self.server.set_match_discovery_client_ip(False)
-
+    async def setup_address_space(self) -> None:
+        """Import the shared MetaServer types, then add storage types and assets."""
         remote_kilowatt = await self._fetch_data_type(KILOWATT_DATA_TYPE_NAME)
         remote_kilowatt_hour = await self._fetch_data_type(KILOWATT_HOUR_DATA_TYPE_NAME)
-        self.ns = await self.server.register_namespace(NAMESPACE_URI)
         self.kilowatt_node_id = await self._import_data_type(remote_kilowatt)
         self.kilowatt_hour_node_id = await self._import_data_type(remote_kilowatt_hour)
         types = await self._add_types()
@@ -467,97 +427,48 @@ class EnergyStorageServer:
             self.storages[storage_type] = storage
             self.storage_nodes[storage_type] = instance
 
-    async def start_server(self) -> None:
-        """Open the OPC UA listener."""
-        if self._started:
+    def start_sync(self) -> None:
+        """Discover TickGen through the LDS and apply queued power on each tick."""
+        if self._sync_started:
             return
-        await self.server.start()
-        for endpoint in self.server.iserver.endpoints:
-            for token in endpoint.UserIdentityTokens:
-                if token.TokenType == ua.UserTokenType.Anonymous:
-                    token.PolicyId = "ANONYMOUS"
-        self._started = True
-        self._tick_task = asyncio.create_task(
-            self._listen_for_ticks(),
-            name="energy-storage-tick-listener",
+        self._sync_started = True
+        client = TickGenClient(
+            lds_url=self.config.lds_url,
+            on_tick=self._on_tick,
+            on_connection_change=self._set_tickgen_connected,
+            client_name="EnergyStorage TickGen Client",
+            client_application_uri="urn:AdaptiveEnergySystem:EnergyStorage:TickGenClient",
         )
-        logger.info("EnergyStorage OPC UA endpoint: %s", self.config.endpoint_url())
-
-    async def _listen_for_ticks(self) -> None:
-        while not self._stopped.is_set():
-            client = Client(self.config.tickgen_url)
-            subscription = None
-            try:
-                await asyncio.wait_for(client.connect(), timeout=5.0)
-                namespace_index = await client.get_namespace_index(NAMESPACE_URI)
-                notifications = _TickNotifications()
-                subscription = await client.create_subscription(100, notifications)
-                await subscription.subscribe_data_change(
-                    client.get_node(
-                        ua.NodeId("TickGenerator.CurrentTick", namespace_index)
-                    )
-                )
-                await asyncio.wait_for(notifications.initial.wait(), timeout=5.0)
-                tick_minutes = await client.get_node(
-                    ua.NodeId("TickGenerator.SimulatedTickMinutes", namespace_index)
-                ).read_value()
-                tick_duration_hours = float(tick_minutes) / 60.0
-                self._tickgen_connected.set()
-                logger.info("Subscribed to TickGen at %s", self.config.tickgen_url)
-
-                while not self._stopped.is_set():
-                    tick = await notifications.queue.get()
-                    if tick is None:
-                        raise ConnectionError("TickGen subscription was closed")
-                    for handler in self._method_handlers:
-                        await handler.apply_tick(tick_duration_hours)
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                if not self._stopped.is_set():
-                    logger.warning(
-                        "TickGen is unavailable at %s (%s); retrying in %.1f seconds",
-                        self.config.tickgen_url,
-                        error,
-                        CONNECT_RETRY_SECONDS,
-                    )
-            finally:
-                self._tickgen_connected.clear()
-                if subscription is not None:
-                    try:
-                        await subscription.delete()
-                    except Exception:
-                        pass
-                try:
-                    await client.disconnect()
-                except Exception:
-                    pass
-            if not self._stopped.is_set():
-                await asyncio.sleep(CONNECT_RETRY_SECONDS)
+        self._spawn(client.run(), "tickgen-sync")
 
     async def stop(self) -> None:
-        """Close all OPC UA sessions and stop the listener."""
-        self._stopped.set()
-        if self._tick_task is not None:
-            self._tick_task.cancel()
-            await asyncio.gather(self._tick_task, return_exceptions=True)
-            self._tick_task = None
-        if self._started:
-            await self.server.stop()
-            self._started = False
+        await super().stop()
+        self._sync_started = False
+        self._tickgen_connected.clear()
 
-    def request_stop(self) -> None:
-        """Ask run() to return; suitable for a process signal handler."""
-        self._stopped.set()
+    async def _on_tick(
+        self,
+        tick: int,
+        simulation_time: datetime,
+        tick_minutes: int,
+    ) -> None:
+        # TickGenClient re-sends the current tick after every reconnect; apply it once.
+        if tick == self._last_tick:
+            return
+        self._last_tick = tick
+        # Commands of the ended tick are applied for that tick's duration; the
+        # newly reported duration limits the plans made during the next tick.
+        ended_tick_hours = self._tick_hours
+        self._tick_hours = tick_minutes / 60.0
+        for handler in self._method_handlers:
+            await handler.apply_tick(ended_tick_hours, self._tick_hours)
 
-    async def run(self) -> None:
-        """Run the server until stop() is called or a process signal is received."""
-        if not self._started:
-            await self.start_server()
-        try:
-            await self._stopped.wait()
-        finally:
-            await self.stop()
+    async def _set_tickgen_connected(self, connected: bool) -> None:
+        if connected:
+            self._tickgen_connected.set()
+            logger.info("Subscribed to TickGen")
+        else:
+            self._tickgen_connected.clear()
 
     def _node_id(self, identifier: int | str) -> ua.NodeId:
         node_id_type = (
@@ -587,23 +498,23 @@ class _StorageMethodHandler:
     async def charge(self, parent: Node, power_kw: float) -> None:
         async with self._state_lock:
             self.storage.schedule_charge(power_kw)
-            await self._write_power_values()
+            await self._write_power()
 
     @uamethod
     async def discharge(self, parent: Node, power_kw: float) -> None:
         async with self._state_lock:
             self.storage.schedule_discharge(power_kw)
-            await self._write_power_values()
+            await self._write_power()
 
-    async def apply_tick(self, duration_hours: float) -> None:
+    async def apply_tick(self, ended_tick_hours: float, next_tick_hours: float) -> None:
         async with self._state_lock:
-            self.storage.apply_tick(duration_hours)
+            self.storage.apply_tick(ended_tick_hours)
+            self.storage.set_tick_duration(next_tick_hours)
             await self._write_state()
 
-    async def _write_power_values(self) -> None:
+    async def _write_power(self) -> None:
         now = datetime.now(timezone.utc)
         await self._write_value(self.power, self.storage.power, now)
-        await self._write_value(self.expected_power, self.storage.expected_power, now)
 
     async def _write_state(self) -> None:
         now = datetime.now(timezone.utc)

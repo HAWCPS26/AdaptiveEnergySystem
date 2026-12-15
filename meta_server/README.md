@@ -14,8 +14,9 @@ Double
 
 MetaServer currently defines no custom ObjectTypes, variables, or component instances; its custom types describe power (`Kilowatt`) and energy (`KilowattHour`).
 
-## Checks
+## Run and checks
 
 ```sh
-uv run --no-project tests/run.py
+uv run --locked --package meta-server main.py
+uv run --locked --package meta-server tests/run.py
 ```
