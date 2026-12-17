@@ -1,5 +1,8 @@
 [tool.uv.workspace]
-members = ["framework", "tickgen", "load/dl", "load/streetlights", "aggregator", "discovery"]
+members = ["framework", "tickgen", "load/dl", "load/streetlights", "aggregator", "discovery", "meta_server", "energystorage"]
 
 [tool.uv.sources]
 aes-opcua = { workspace = true }
+meta-server = { workspace = true }
+tickgen = { workspace = true }
+local-discovery-server = { workspace = true }

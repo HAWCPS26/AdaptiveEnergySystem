@@ -21,7 +21,7 @@ x-tcl-app: &tcl-app
     - powergrid
 
 services:
-  
+
   discovery:
     <<: *app
     command: ["python", "/opt/discovery/main.py"]
@@ -38,6 +38,22 @@ services:
       - "4840:4840"
     depends_on:
       - discovery
+
+  meta:
+    <<: *app
+    command: ["python", "/opt/meta_server/main.py"]
+    ports:
+      - "4850:4850"
+
+  energy-storage:
+    <<: *app
+    command: ["python", "/opt/energystorage/main.py"]
+    ports:
+      - "4848:4848"
+    depends_on:
+      - discovery
+      - meta
+      - tickgen
 
   aggregator:
     <<: *app
