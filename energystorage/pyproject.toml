@@ -1,0 +1,20 @@
+[project]
+name = "energystorage"
+version = "0.1.0"
+description = "OPC UA energy storage assets for the Adaptive Energy System"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "LGPL-2.1-only"
+dependencies = ["asyncua==2.1.0", "aes-opcua"]
+
+[dependency-groups]
+# The OPC UA integration tests start an LDS, a MetaServer and a TickGen in-process.
+dev = ["local-discovery-server", "meta-server", "tickgen"]
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "energystorage"
+module-root = ""
