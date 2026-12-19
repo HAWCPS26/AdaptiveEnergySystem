@@ -10,6 +10,7 @@ from asyncua import Server
 
 import components
 import tick_client
+from components.gas_connection import GasConnection
 from components.generator import Generator
 from components.tank import Tank
 from components.turbine import Turbine
@@ -48,9 +49,10 @@ async def main() -> None:
     async with server:
         print(f"Gas power station listening on {config.host}:{config.port}")
         registration = asyncio.create_task(register_at_lds(server, config.lds_url))
+        gas_connection = GasConnection(server, ns, config)
         tank = Tank(server, ns, config)
         turbine = Turbine(server, ns, config)
-        generator = Generator(server, ns, config, turbine.turning_rate)
+        generator = Generator(server, ns, config, tank, turbine)
         # TickGen may start later or go away; the station keeps its state and
         # connects again, which also restarts the ticks if TickGen stopped.
         while True:

@@ -4,12 +4,13 @@ from asyncua import Server, ua
 
 from config import StationConfig
 
-from . import gas_connection, generator
+from . import gas_connection, generator, methods
 
 NAME = "Tank"
 INLET = f"GasPowerStation.{NAME}.Inlet"
 OUTLET = f"GasPowerStation.{NAME}.Outlet"
 FILL_LEVEL = f"GasPowerStation.{NAME}.FillLevel"
+SET_FILL_LEVEL = f"GasPowerStation.{NAME}.SetFillLevel"
 
 
 class Tank:
@@ -18,12 +19,15 @@ class Tank:
     def __init__(self, server: Server, ns: int, config: StationConfig) -> None:
         self._fill_level = server.get_node(ua.NodeId(FILL_LEVEL, ns))
         self._power = server.get_node(ua.NodeId(generator.POWER, ns))
-        self._inflow = server.get_node(ua.NodeId(gas_connection.INFLOW, ns))
+        self.inflow = server.get_node(ua.NodeId(gas_connection.INFLOW, ns))
         self._config = config
+        server.link_method(
+            server.get_node(ua.NodeId(SET_FILL_LEVEL, ns)), self._set_fill_level
+        )
 
     async def apply_tick(self, tick) -> None:
         """Take in the inflow and lose what was produced; a full tank stays full."""
-        inflow_kw = await self._inflow.read_value()
+        inflow_kw = await self.inflow.read_value()
         power_kw = await self._power.read_value()
         fill_level_kwh = await self._fill_level.read_value()
         fill_level_kwh = min(
@@ -38,6 +42,20 @@ class Tank:
             f"at {tick.simulation_time:%Y-%m-%d %H:%M} UTC (interval {tick.duration})"
         )
 
+    async def _set_fill_level(
+        self, parent: ua.NodeId, *arguments: ua.Variant
+    ) -> ua.StatusCode:
+        fill_level_kwh = methods.double_argument(arguments)
+        if fill_level_kwh is None:
+            return methods.BAD_ARGUMENT
+        if not 0 <= fill_level_kwh <= self._config.max_fill_level_kwh:
+            return methods.BAD_RANGE
+        await self._fill_level.write_value(
+            ua.Variant(fill_level_kwh, ua.VariantType.Double)
+        )
+        print(f"Tank set to {fill_level_kwh:.1f} kWh")
+        return methods.GOOD
+
 
 async def build(station, ns: int, config: StationConfig):
     """Add this component with its inlet, outlet and its starting level."""
@@ -50,4 +68,5 @@ async def build(station, ns: int, config: StationConfig):
         config.start_fill_level_kwh,
         datatype=ua.ObjectIds.Double,
     )
+    await methods.add_method(tank, ns, SET_FILL_LEVEL, "FillLevel")
     return tank
