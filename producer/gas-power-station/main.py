@@ -7,7 +7,7 @@ import logging
 import sys
 import time
 
-from aes_opcua import TickGenClient, run_service
+from aes_opcua import run_service
 
 from config import ConfigurationError, StationConfig
 from server import GasPowerStation
@@ -30,16 +30,6 @@ def _configure_logging(log_level: str) -> None:
     logging.getLogger("asyncua").setLevel(logging.ERROR)
 
 
-def _connection_changed(station: GasPowerStation):
-    """Log TickGen connections and publish them on the station."""
-
-    async def on_connection_change(connected: bool) -> None:
-        logger.info("TickGen %s", "connected" if connected else "disconnected")
-        await station.set_tickgen_connected(connected)
-
-    return on_connection_change
-
-
 async def _run() -> None:
     config = StationConfig.from_env()
     _configure_logging(config.log_level)
@@ -48,12 +38,7 @@ async def _run() -> None:
     await station.start_server()
     # TickGen may start later or go away; the station keeps its state and
     # the client connects again.
-    tick_client = TickGenClient(
-        lds_url=config.lds_url or "",
-        on_tick=station.step,
-        on_connection_change=_connection_changed(station),
-        client_name="Gas Power Station TickGen Client",
-    )
+    tick_client = station.tickgen_client()
     tick_task = asyncio.create_task(tick_client.run(), name="tickgen-client")
 
     try:

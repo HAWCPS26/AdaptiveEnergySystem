@@ -6,3 +6,4 @@ aes-opcua = { workspace = true }
 meta-server = { workspace = true }
 tickgen = { workspace = true }
 local-discovery-server = { workspace = true }
+power-aggregator = { workspace = true }

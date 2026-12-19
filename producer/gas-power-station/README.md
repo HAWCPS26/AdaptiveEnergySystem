@@ -86,6 +86,9 @@ uv run --locked --package gas-power-station main.py
 uv run --locked --package gas-power-station tests/run.py
 ```
 
+The tests start an LDS and a TickGen in-process; `tests/test_opcua.py` talks to the
+station with its own client session.
+
 It is built on the shared `aes_opcua` framework: `OpcUaService` sets up the
 endpoint and the LDS registration, `TickGenClient` finds TickGen through the
 LDS. The station does not start TickGen; set `TICKGEN_START_TICKS` or start it

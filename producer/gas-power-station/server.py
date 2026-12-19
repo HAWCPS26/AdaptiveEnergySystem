@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from aes_opcua import OpcUaService
+from aes_opcua import OpcUaService, TickGenClient
 
 import components
 from components.gas_connection import GasConnection
@@ -43,8 +43,18 @@ class GasPowerStation(OpcUaService):
             self.server, self.ns, self.config, self.tank, self.turbine, self.generator
         )
 
-    async def set_tickgen_connected(self, connected: bool) -> None:
-        """Publish whether the station is subscribed to TickGen."""
+    def tickgen_client(self) -> TickGenClient:
+        """A client that finds TickGen through the LDS and runs a tick on each."""
+        return TickGenClient(
+            lds_url=self.config.lds_url or "",
+            on_tick=self.step,
+            on_connection_change=self._connection_changed,
+            client_name="Gas Power Station TickGen Client",
+        )
+
+    async def _connection_changed(self, connected: bool) -> None:
+        """Log TickGen connections and publish them on the station."""
+        logger.info("TickGen %s", "connected" if connected else "disconnected")
         await self.station.set_tickgen_connected(connected)
 
     async def step(

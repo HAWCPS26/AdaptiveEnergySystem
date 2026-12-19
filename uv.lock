@@ -325,10 +325,24 @@ dependencies = [
     { name = "asyncua" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "local-discovery-server" },
+    { name = "power-aggregator" },
+    { name = "tickgen" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aes-opcua", editable = "framework" },
     { name = "asyncua", specifier = "==2.1.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "local-discovery-server", editable = "discovery" },
+    { name = "power-aggregator", editable = "aggregator" },
+    { name = "tickgen", editable = "tickgen" },
 ]
 
 [[package]]

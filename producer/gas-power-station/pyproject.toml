@@ -10,5 +10,10 @@ dependencies = [
     "aes-opcua",
 ]
 
+[dependency-groups]
+# The OPC UA integration tests start an LDS and a TickGen in-process and use
+# the aggregator's power-node discovery.
+dev = ["local-discovery-server", "tickgen", "power-aggregator"]
+
 [tool.uv]
 package = false

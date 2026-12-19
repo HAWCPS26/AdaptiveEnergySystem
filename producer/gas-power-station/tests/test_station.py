@@ -291,7 +291,7 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
     async def test_tickgen_connected_is_published(self) -> None:
         station = self.station
         self.assertFalse(await station.read(station_mod.TICKGEN_CONNECTED))
-        await station.service.set_tickgen_connected(True)
+        await station.service._connection_changed(True)
         self.assertTrue(await station.read(station_mod.TICKGEN_CONNECTED))
-        await station.service.set_tickgen_connected(False)
+        await station.service._connection_changed(False)
         self.assertFalse(await station.read(station_mod.TICKGEN_CONNECTED))
