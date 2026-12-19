@@ -24,14 +24,18 @@ COPY load/streetlights/src /opt/load/streetlights/src
 # energystorage
 COPY energystorage/pyproject.toml energystorage/main.py energystorage/README.md /opt/energystorage/
 COPY energystorage/energystorage /opt/energystorage/energystorage
+# producer/gas-power-station
+COPY producer/gas-power-station/pyproject.toml producer/gas-power-station/README.md /opt/producer/gas-power-station/
+COPY producer/gas-power-station/main.py producer/gas-power-station/config.py producer/gas-power-station/constants.py producer/gas-power-station/server.py /opt/producer/gas-power-station/
+COPY producer/gas-power-station/components /opt/producer/gas-power-station/components
 # meta_server
 COPY meta_server/pyproject.toml meta_server/main.py meta_server/README.md /opt/meta_server/
 COPY meta_server/meta_server /opt/meta_server/meta_server
 
 WORKDIR /opt
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
-RUN uv sync --locked --package aes-opcua --package tickgen --package deferrable-load --package power-aggregator --package local-discovery-server --package streetlights --package meta-server --package energystorage \
-    && chmod -R a+rX /opt/framework /opt/tickgen /opt/load/dl /opt/load/streetlights /opt/aggregator /opt/discovery /opt/meta_server /opt/energystorage
+RUN uv sync --locked --package aes-opcua --package tickgen --package deferrable-load --package power-aggregator --package local-discovery-server --package streetlights --package meta-server --package energystorage --package gas-power-station \
+    && chmod -R a+rX /opt/framework /opt/tickgen /opt/load/dl /opt/load/streetlights /opt/aggregator /opt/discovery /opt/meta_server /opt/energystorage /opt/producer/gas-power-station
 ENV PATH="/opt/venv/bin:${PATH}"
 USER sim
 WORKDIR /home/sim

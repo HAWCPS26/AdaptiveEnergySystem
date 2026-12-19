@@ -1,6 +1,0 @@
-# Only the files the Dockerfile copies belong in the build context.
-.venv/
-docs/
-tests/
-**/__pycache__/
-**/*.pyc

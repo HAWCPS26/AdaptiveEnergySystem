@@ -124,18 +124,16 @@ services:
 
   # --- Gas Power Station (producer/gas-power-station) ---
   gas-power-station:
+    <<: *app
     build:
-      context: ./producer/gas-power-station
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "/opt/producer/gas-power-station/main.py"]
     init: true
     ports:
       - "4843:4843"
-    environment:
-      GAS_STATION_PORT: "4843"
-    env_file:
-      - .env
-    networks:
-      - powergrid
     depends_on:
+      - discovery
       - tickgen
 
   # --- PV Generator (producer/pv-generator) ---

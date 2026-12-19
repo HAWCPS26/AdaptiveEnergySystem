@@ -1,10 +1,4 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = [
-#   "asyncua>=1.6.0",
-# ]
-# ///
-"""Run all gas power station tests using the dependencies declared above."""
+"""Run all gas power station tests using the workspace environment."""
 
 import sys
 import unittest
