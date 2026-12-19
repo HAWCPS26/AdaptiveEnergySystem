@@ -12,13 +12,25 @@ which drives the generator. The components run in this order on every tick:
 | Step | Component | Behavior |
 |---|---|---|
 | 1 | Turbine | Turns at `TurningRateSetpoint` for a whole tick. If the tank holds less, the rate is lowered to what it holds; below the minimum rate the turbine stands still. |
-| 2 | Generator | `Power` = min(`GAS_STATION_MAX_POWER_KW` × rate / 100, `GAS_STATION_MAX_OUTFLOW_RATE_KW`). `ExpectedPower` is the power of the next tick for the setpoint and the tank level after this tick. |
-| 3 | Tank | `FillLevel` = min(`GAS_STATION_MAX_FILL_LEVEL_KWH`, `FillLevel` + (`Inflow` − `Power`) × tick hours) |
+| 2 | Generator | `Power` = min(`Configuration.MaxPower` × rate / 100, `Configuration.MaxOutflowRate`). `ExpectedPower` is the power of the next tick for the setpoint and the tank level after this tick. |
+| 3 | Tank | `FillLevel` = min(`Configuration.MaxFillLevel`, `FillLevel` + (`Inflow` − `Power`) × tick hours) |
+| 4 | Station | Adds this tick's energy to `EnergyDelivered` and publishes `State`, `Tick` and `SimulationTime` |
 
 A low tank therefore throttles the turbine only for that tick. Once the tank is
 refilled, the turbine returns to its setpoint without a new call.
 
 ## OPC UA nodes (`Objects/GasPowerStation`)
+
+| Station | Type | Meaning |
+|---|---|---|
+| `State` | Enum `StationState` (`Int32`) | `OFF` = 0 (setpoint 0), `RUNNING` = 1, `THROTTLED` = 2 (rate below setpoint), `TANK_EMPTY` = 3 (standing despite a setpoint) |
+| `EnergyDelivered` | `Double`, kWh | Energy fed into the grid since the start |
+| `Tick` | `UInt64` | Number of the last processed tick |
+| `SimulationTime` | `DateTime` | Simulation time of the last processed tick; the epoch before the first |
+| `TickGenConnected` | `Boolean` | Whether the station is subscribed to TickGen |
+| `Configuration` | Object | Read-only properties `MaxPower`, `MaxOutflowRate`, `MaxFillLevel`, `StartFillLevel`, `MaxInflowRate`, `RunTurningRate`, `MinTurningRate`, `MaxTurningRate` |
+
+Every variable carries its meaning and unit in its `Description`.
 
 | Component | Variables | Methods |
 |---|---|---|
@@ -38,9 +50,9 @@ station keeps its state in both cases.
 
 | Method | Accepted value |
 |---|---|
-| `SetTurningRate` | `0` (stop) or `GAS_STATION_MIN_TURNING_RATE_PERCENT` … `GAS_STATION_MAX_TURNING_RATE_PERCENT` |
-| `SetInflow` | `0` … `GAS_STATION_MAX_INFLOW_RATE_KW` |
-| `SetFillLevel` | `0` … `GAS_STATION_MAX_FILL_LEVEL_KWH` |
+| `SetTurningRate` | `0` (stop) or `Configuration.MinTurningRate` … `Configuration.MaxTurningRate` |
+| `SetInflow` | `0` … `Configuration.MaxInflowRate` |
+| `SetFillLevel` | `0` … `Configuration.MaxFillLevel` |
 
 ## Configuration
 
@@ -54,7 +66,7 @@ station keeps its state in both cases.
 | `GAS_STATION_LOG_LEVEL` | `INFO` | Log level of the station's loggers |
 | `GAS_STATION_MAX_POWER_KW` | `500000` | Generator output at 100 % |
 | `GAS_STATION_MAX_OUTFLOW_RATE_KW` | `500000` | Upper limit for `Power` |
-| `GAS_STATION_MAX_FILL_LEVEL_KWH` | `4000000` | Tank capacity |
+| `GAS_STATION_MAX_FILL_LEVEL_KWH` | `4000000` | Tank capacity (`Configuration.MaxFillLevel`) |
 | `GAS_STATION_START_FILL_LEVEL_KWH` | `2000000` | `FillLevel` at startup |
 | `GAS_STATION_MAX_INFLOW_RATE_KW` | `300000` | Initial `Inflow` and its upper limit |
 | `GAS_STATION_RUN_TURNING_RATE_PERCENT` | `90` | `TurningRateSetpoint` at startup |

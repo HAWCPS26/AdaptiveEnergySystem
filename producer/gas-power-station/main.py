@@ -30,8 +30,14 @@ def _configure_logging(log_level: str) -> None:
     logging.getLogger("asyncua").setLevel(logging.ERROR)
 
 
-async def _log_connection(connected: bool) -> None:
-    logger.info("TickGen %s", "connected" if connected else "disconnected")
+def _connection_changed(station: GasPowerStation):
+    """Log TickGen connections and publish them on the station."""
+
+    async def on_connection_change(connected: bool) -> None:
+        logger.info("TickGen %s", "connected" if connected else "disconnected")
+        await station.set_tickgen_connected(connected)
+
+    return on_connection_change
 
 
 async def _run() -> None:
@@ -45,7 +51,7 @@ async def _run() -> None:
     tick_client = TickGenClient(
         lds_url=config.lds_url or "",
         on_tick=station.step,
-        on_connection_change=_log_connection,
+        on_connection_change=_connection_changed(station),
         client_name="Gas Power Station TickGen Client",
     )
     tick_task = asyncio.create_task(tick_client.run(), name="tickgen-client")

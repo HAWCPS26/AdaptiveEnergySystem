@@ -44,11 +44,15 @@ async def build(station, ns: int, config: StationConfig):
         ua.NodeId(f"GasPowerStation.{NAME}", ns), NAME
     )
     await gas_connection.add_object(ua.NodeId(OUTLET, ns), "Outlet")
-    await gas_connection.add_variable(
-        ua.NodeId(INFLOW, ns),
+    await methods.add_variable(
+        gas_connection,
+        ns,
+        INFLOW,
         "Inflow",
         config.max_inflow_rate_kw,
-        datatype=ua.ObjectIds.Double,
+        ua.VariantType.Double,
+        ua.ObjectIds.Double,
+        "Gas the connection feeds into the tank, in kW",
     )
     await methods.add_method(gas_connection, ns, SET_INFLOW, "Inflow")
     return gas_connection

@@ -11,6 +11,7 @@ import components
 from components.gas_connection import GasConnection
 from components.generator import Generator
 from components.tank import Tank
+from components.station import Station
 from components.turbine import Turbine
 from config import StationConfig
 from constants import APPLICATION_URI, SOFTWARE_VERSION
@@ -38,6 +39,13 @@ class GasPowerStation(OpcUaService):
         self.generator = Generator(
             self.server, self.ns, self.config, self.tank, self.turbine
         )
+        self.station = Station(
+            self.server, self.ns, self.config, self.tank, self.turbine, self.generator
+        )
+
+    async def set_tickgen_connected(self, connected: bool) -> None:
+        """Publish whether the station is subscribed to TickGen."""
+        await self.station.set_tickgen_connected(connected)
 
     async def step(
         self, number: int, simulation_time: datetime, tick_minutes: int
@@ -51,9 +59,10 @@ class GasPowerStation(OpcUaService):
         await self.turbine.apply_tick(simulation_time, hours)
         await self.generator.apply_tick(simulation_time, hours)
         await self.tank.apply_tick(simulation_time, hours)
+        await self.station.apply_tick(number, simulation_time, hours)
         logger.info(
-            "tick %s: station produces %.1f kW at %s UTC",
+            "tick %s: station produces %.1f kW, state %s",
             number,
             await self.generator.power.read_value(),
-            simulation_time.strftime("%Y-%m-%d %H:%M"),
+            (await self.station.state_name()),
         )

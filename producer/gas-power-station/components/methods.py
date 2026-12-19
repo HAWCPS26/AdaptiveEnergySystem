@@ -1,4 +1,4 @@
-"""Methods of the gas power station's components.
+"""Nodes the gas power station's components share helpers for.
 
 A method node is created with the address space; its callback is linked
 once the component object exists.
@@ -45,3 +45,30 @@ def double_argument(arguments: tuple[ua.Variant, ...]) -> float | None:
 GOOD = ua.StatusCode(ua.StatusCodes.Good)
 BAD_ARGUMENT = ua.StatusCode(ua.StatusCodes.BadInvalidArgument)
 BAD_RANGE = ua.StatusCode(ua.StatusCodes.BadOutOfRange)
+
+
+async def add_variable(
+    parent: Node,
+    ns: int,
+    node_id: str,
+    name: str,
+    value,
+    variant_type: ua.VariantType,
+    data_type,
+    description: str,
+    *,
+    as_property: bool = False,
+) -> Node:
+    """Add a variable, or a property, with a description of its meaning and unit."""
+    add = parent.add_property if as_property else parent.add_variable
+    node = await add(
+        ua.NodeId(node_id, ns),
+        ua.QualifiedName(name, ns),
+        ua.Variant(value, variant_type),
+        datatype=data_type,
+    )
+    await node.write_attribute(
+        ua.AttributeIds.Description,
+        ua.DataValue(ua.Variant(ua.LocalizedText(description))),
+    )
+    return node

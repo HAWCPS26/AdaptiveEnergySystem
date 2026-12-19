@@ -8,7 +8,7 @@ from datetime import datetime
 from asyncua import Server, ua
 from config import StationConfig
 
-from . import tank, turbine
+from . import methods, tank, turbine
 
 NAME = "Generator"
 POWER = f"GasPowerStation.{NAME}.Power"
@@ -73,15 +73,25 @@ def power_kw_at(turning_rate_percent: float, config: StationConfig) -> float:
 async def build(station, ns: int, config: StationConfig):
     """Add this component as a sub-object of the station, with its power."""
     generator = await station.add_object(ua.NodeId(f"GasPowerStation.{NAME}", ns), NAME)
-    await generator.add_variable(
-        ua.NodeId(POWER, ns),
-        ua.QualifiedName("Power", ns),
+    await methods.add_variable(
+        generator,
+        ns,
+        POWER,
+        "Power",
         0.0,
-        datatype=ua.ObjectIds.Double,
+        ua.VariantType.Double,
+        ua.ObjectIds.Double,
+        "Power the station feeds into the grid in the current tick, in kW; "
+        "positive values produce",
     )
-    await generator.add_variable(
-        ua.NodeId(EXPECTED_POWER, ns),
-        ua.QualifiedName("ExpectedPower", ns),
+    await methods.add_variable(
+        generator,
+        ns,
+        EXPECTED_POWER,
+        "ExpectedPower",
         0.0,
-        datatype=ua.ObjectIds.Double,
+        ua.VariantType.Double,
+        ua.ObjectIds.Double,
+        "Power of the next tick in kW, for the setpoint and the tank level "
+        "after the current tick; positive values produce",
     )

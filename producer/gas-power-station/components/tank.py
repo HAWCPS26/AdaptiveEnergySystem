@@ -69,11 +69,15 @@ async def build(station, ns: int, config: StationConfig):
     tank = await station.add_object(ua.NodeId(f"GasPowerStation.{NAME}", ns), NAME)
     await tank.add_object(ua.NodeId(INLET, ns), "Inlet")
     await tank.add_object(ua.NodeId(OUTLET, ns), "Outlet")
-    await tank.add_variable(
-        ua.NodeId(FILL_LEVEL, ns),
+    await methods.add_variable(
+        tank,
+        ns,
+        FILL_LEVEL,
         "FillLevel",
         config.start_fill_level_kwh,
-        datatype=ua.ObjectIds.Double,
+        ua.VariantType.Double,
+        ua.ObjectIds.Double,
+        "Gas the tank holds, in kWh",
     )
     await methods.add_method(tank, ns, SET_FILL_LEVEL, "FillLevel")
     return tank

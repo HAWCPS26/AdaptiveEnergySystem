@@ -17,6 +17,15 @@ TURNING_RATE = f"GasPowerStation.{NAME}.TurningRate"
 SETPOINT = f"GasPowerStation.{NAME}.TurningRateSetpoint"
 SET_TURNING_RATE = f"GasPowerStation.{NAME}.SetTurningRate"
 
+DESCRIPTION = (
+    "Turning rate the turbine runs at in the current tick, in %; lowered when "
+    "the tank holds too little for the setpoint"
+)
+SETPOINT_DESCRIPTION = (
+    "Turning rate requested with SetTurningRate, in %; the turbine returns to it "
+    "once the tank holds enough"
+)
+
 logger = logging.getLogger(f"gas_power_station.{NAME.lower()}")
 
 
@@ -89,13 +98,24 @@ async def build(station, ns: int, config: StationConfig):
     """Add this component as a sub-object of the station, with its inlet and rate."""
     turbine = await station.add_object(ua.NodeId(f"GasPowerStation.{NAME}", ns), NAME)
     await turbine.add_object(ua.NodeId(INLET, ns), "Inlet")
-    await turbine.add_variable(
-        ua.NodeId(TURNING_RATE, ns), "TurningRate", 0.0, datatype=ua.ObjectIds.Double
+    await methods.add_variable(
+        turbine,
+        ns,
+        TURNING_RATE,
+        "TurningRate",
+        0.0,
+        ua.VariantType.Double,
+        ua.ObjectIds.Double,
+        DESCRIPTION,
     )
-    await turbine.add_variable(
-        ua.NodeId(SETPOINT, ns),
+    await methods.add_variable(
+        turbine,
+        ns,
+        SETPOINT,
         "TurningRateSetpoint",
         config.run_turning_rate_percent,
-        datatype=ua.ObjectIds.Double,
+        ua.VariantType.Double,
+        ua.ObjectIds.Double,
+        SETPOINT_DESCRIPTION,
     )
     await methods.add_method(turbine, ns, SET_TURNING_RATE, "TurningRate")

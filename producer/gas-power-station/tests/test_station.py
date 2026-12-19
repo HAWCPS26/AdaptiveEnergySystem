@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from asyncua import ua
 
 from components import gas_connection, generator, tank, turbine
+from components import station as station_mod
 from config import StationConfig
 from constants import NAMESPACE_URI
 from server import GasPowerStation
@@ -44,6 +45,7 @@ class Station:
         self.tank = self.service.tank
         self.turbine = self.service.turbine
         self.generator = self.service.generator
+        self.station = self.service.station
         return self
 
     async def stop(self) -> None:
@@ -222,3 +224,74 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             station.config.start_fill_level_kwh,
         )
         self.assertEqual(await self.call("Tank", "SetFillLevel", 0.0), GOOD)
+
+    async def test_a_tick_publishes_time_number_and_energy(self) -> None:
+        station = self.station
+        # Nothing has been processed; the time is the epoch.
+        self.assertEqual(
+            await station.read(station_mod.SIMULATION_TIME),
+            datetime(1970, 1, 1, tzinfo=timezone.utc),
+        )
+        await station.apply_tick()
+        self.assertEqual(await station.read(station_mod.TICK), 1)
+        self.assertEqual(
+            await station.read(station_mod.SIMULATION_TIME),
+            START + timedelta(minutes=15),
+        )
+        # 450,000 kW over a quarter of an hour
+        self.assertEqual(await station.read(station_mod.ENERGY_DELIVERED), 112_500.0)
+        await station.apply_tick()
+        self.assertEqual(await station.read(station_mod.ENERGY_DELIVERED), 225_000.0)
+
+    async def test_the_state_follows_the_turbine(self) -> None:
+        station = self.station
+        self.assertEqual(await station.read(station_mod.STATE), 0)
+        await station.apply_tick()
+        # The configured setpoint of 90 % is reached.
+        self.assertEqual(await station.read(station_mod.STATE), 1)
+
+        # 80,000 kWh lower the rate to 64 % of the 90 % setpoint.
+        await station.write(tank.FILL_LEVEL, 80_000.0)
+        await station.apply_tick()
+        self.assertEqual(await station.read(station_mod.STATE), 2)
+
+        await station.write(tank.FILL_LEVEL, 60_000.0)
+        await station.apply_tick()
+        self.assertEqual(await station.read(station_mod.STATE), 3)
+
+        await self.call("Turbine", "SetTurningRate", 0.0)
+        await station.apply_tick()
+        self.assertEqual(await station.read(station_mod.STATE), 0)
+
+    async def test_the_state_is_an_enum_with_readable_names(self) -> None:
+        station = self.station
+        enum_strings = await station.node(f"{station_mod.STATE_TYPE}.EnumStrings").read_value()
+        self.assertEqual(
+            [text.Text for text in enum_strings],
+            ["OFF", "RUNNING", "THROTTLED", "TANK_EMPTY"],
+        )
+        data_type = await station.node(station_mod.STATE).read_data_type()
+        self.assertEqual(data_type, ua.NodeId(station_mod.STATE_TYPE, station.ns))
+
+    async def test_the_configuration_is_readable(self) -> None:
+        station = self.station
+        self.assertEqual(
+            await station.read(f"{station_mod.CONFIGURATION}.MaxPower"),
+            station.config.max_power_kw,
+        )
+        self.assertEqual(
+            await station.read(f"{station_mod.CONFIGURATION}.MaxInflowRate"),
+            station.config.max_inflow_rate_kw,
+        )
+        self.assertEqual(
+            await station.read(f"{station_mod.CONFIGURATION}.MinTurningRate"),
+            station.config.min_turning_rate_percent,
+        )
+
+    async def test_tickgen_connected_is_published(self) -> None:
+        station = self.station
+        self.assertFalse(await station.read(station_mod.TICKGEN_CONNECTED))
+        await station.service.set_tickgen_connected(True)
+        self.assertTrue(await station.read(station_mod.TICKGEN_CONNECTED))
+        await station.service.set_tickgen_connected(False)
+        self.assertFalse(await station.read(station_mod.TICKGEN_CONNECTED))
