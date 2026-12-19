@@ -1,5 +1,10 @@
 """Turbine of the gas power station."""
 
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+
 from asyncua import Server, ua
 from config import StationConfig
 
@@ -11,6 +16,8 @@ INLET = f"GasPowerStation.{NAME}.Inlet"
 TURNING_RATE = f"GasPowerStation.{NAME}.TurningRate"
 SETPOINT = f"GasPowerStation.{NAME}.TurningRateSetpoint"
 SET_TURNING_RATE = f"GasPowerStation.{NAME}.SetTurningRate"
+
+logger = logging.getLogger(f"gas_power_station.{NAME.lower()}")
 
 
 def turning_rate_at(
@@ -51,19 +58,18 @@ class Turbine:
             server.get_node(ua.NodeId(SET_TURNING_RATE, ns)), self._set_turning_rate
         )
 
-    async def apply_tick(self, tick) -> None:
+    async def apply_tick(self, simulation_time: datetime, hours: float) -> None:
         """Turn at the setpoint as far as the tank feeds it for a whole tick."""
         setpoint_pc = await self.setpoint.read_value()
         fill_level_kwh = await self.fill_level.read_value()
-        turning_rate_pc = turning_rate_at(
-            setpoint_pc, fill_level_kwh, tick.hours, self._config
-        )
+        turning_rate_pc = turning_rate_at(setpoint_pc, fill_level_kwh, hours, self._config)
         await self.turning_rate.write_value(
             ua.Variant(turning_rate_pc, ua.VariantType.Double)
         )
-        print(
-            f"Turbine turns at {turning_rate_pc:.1f} % "
-            f"at {tick.simulation_time:%Y-%m-%d %H:%M} UTC (interval {tick.duration})"
+        logger.debug(
+            "Turbine turns at %.1f %% at %s UTC",
+            turning_rate_pc,
+            simulation_time.strftime("%Y-%m-%d %H:%M"),
         )
 
     async def _set_turning_rate(
@@ -75,7 +81,7 @@ class Turbine:
         if not valid_setpoint(percent, self._config):
             return methods.BAD_RANGE
         await self.setpoint.write_value(ua.Variant(percent, ua.VariantType.Double))
-        print(f"Turbine set to {percent:.1f} %")
+        logger.info("Turbine set to %.1f %%", percent)
         return methods.GOOD
 
 
@@ -92,6 +98,4 @@ async def build(station, ns: int, config: StationConfig):
         config.run_turning_rate_percent,
         datatype=ua.ObjectIds.Double,
     )
-    await methods.add_method(
-        turbine, ns, SET_TURNING_RATE, "TurningRate"
-    )
+    await methods.add_method(turbine, ns, SET_TURNING_RATE, "TurningRate")

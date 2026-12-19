@@ -4,6 +4,8 @@ A `FeedsInto` reference connects the outlet of one component with
 the inlet of another, so the gas flow is part of the address space.
 """
 
+from __future__ import annotations
+
 from asyncua import Server, ua
 
 from . import gas_connection, tank, turbine

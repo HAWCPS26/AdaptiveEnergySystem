@@ -1,5 +1,10 @@
 """Generator of the gas power station."""
 
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+
 from asyncua import Server, ua
 from config import StationConfig
 
@@ -8,6 +13,8 @@ from . import tank, turbine
 NAME = "Generator"
 POWER = f"GasPowerStation.{NAME}.Power"
 EXPECTED_POWER = f"GasPowerStation.{NAME}.ExpectedPower"
+
+logger = logging.getLogger(f"gas_power_station.{NAME.lower()}")
 
 
 class Generator:
@@ -21,18 +28,18 @@ class Generator:
         tank: tank.Tank,
         turbine: turbine.Turbine,
     ) -> None:
-        self._power = server.get_node(ua.NodeId(POWER, ns))
+        self.power = server.get_node(ua.NodeId(POWER, ns))
         self._expected_power = server.get_node(ua.NodeId(EXPECTED_POWER, ns))
         self._tank = tank
         self._turbine = turbine
         self._config = config
 
-    async def apply_tick(self, tick) -> None:
+    async def apply_tick(self, simulation_time: datetime, hours: float) -> None:
         """Produce power for the turning rate."""
         turning_rate_pc = await self._turbine.turning_rate.read_value()
         power_kw = power_kw_at(turning_rate_pc, self._config)
         # The write publishes the value to subscribers, but only if it changed.
-        await self._power.write_value(ua.Variant(power_kw, ua.VariantType.Double))
+        await self.power.write_value(ua.Variant(power_kw, ua.VariantType.Double))
         # Next tick's power: the tank is emptied by this tick's power first,
         # and the turbine then turns at the setpoint as far as it still holds.
         setpoint_pc = await self._turbine.setpoint.read_value()
@@ -40,17 +47,18 @@ class Generator:
         inflow_kw = await self._tank.inflow.read_value()
         fill_level_kwh = min(
             self._config.max_fill_level_kwh,
-            fill_level_kwh + (inflow_kw - power_kw) * tick.hours,
+            fill_level_kwh + (inflow_kw - power_kw) * hours,
         )
         next_rate_pc = turbine.turning_rate_at(
-            setpoint_pc, fill_level_kwh, tick.hours, self._config
+            setpoint_pc, fill_level_kwh, hours, self._config
         )
         await self._expected_power.write_value(
             ua.Variant(power_kw_at(next_rate_pc, self._config), ua.VariantType.Double)
         )
-        print(
-            f"Generator produces {power_kw:.1f} kW "
-            f"at {tick.simulation_time:%Y-%m-%d %H:%M} UTC (interval {tick.duration})"
+        logger.debug(
+            "Generator produces %.1f kW at %s UTC",
+            power_kw,
+            simulation_time.strftime("%Y-%m-%d %H:%M"),
         )
 
 

@@ -1,22 +1,16 @@
 """Behavior of the gas power station's components, ticked by hand."""
 
 import asyncio
-import contextlib
-import io
-import logging
 import socket
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from asyncua import Server, ua
+from asyncua import ua
 
-
-import components
 from components import gas_connection, generator, tank, turbine
 from config import StationConfig
-from tick_client import NAMESPACE_URI, Tick
-
-logging.getLogger("asyncua").setLevel(logging.ERROR)
+from constants import NAMESPACE_URI
+from server import GasPowerStation
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 GOOD = ua.StatusCodes.Good
@@ -25,36 +19,35 @@ BAD_RANGE = ua.StatusCodes.BadOutOfRange
 
 
 class Station:
-    """The station's components on a server with a free port."""
+    """The station service on a free port, without registering at an LDS."""
 
     def __init__(self, config: StationConfig) -> None:
-        self.config = config
-        self.server = Server()
-        self.tick_number = 0
-
-    async def start(self) -> "Station":
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        await self.server.init()
-        self.server.set_endpoint(
+        self.config = config
+        self.config.host = "127.0.0.1"
+        self.config.port = port
+        self.config.discovery_url = (
             f"opc.tcp://127.0.0.1:{port}/AdaptiveEnergySystem/GasPowerStation"
         )
-        self.ns = await self.server.register_namespace(NAMESPACE_URI)
-        await components.build(self.server, self.ns, self.config)
-        await self.server.start()
-        self.gas_connection = gas_connection.GasConnection(
-            self.server, self.ns, self.config
-        )
-        self.tank = tank.Tank(self.server, self.ns, self.config)
-        self.turbine = turbine.Turbine(self.server, self.ns, self.config)
-        self.generator = generator.Generator(
-            self.server, self.ns, self.config, self.tank, self.turbine
-        )
+        self.config.lds_url = None
+        self.service = GasPowerStation(self.config)
+        self.tick_number = 0
+
+    async def start(self) -> "Station":
+        await self.service.setup()
+        await self.service.start_server()
+        self.server = self.service.server
+        self.ns = self.service.ns
+        self.gas_connection = self.service.gas_connection
+        self.tank = self.service.tank
+        self.turbine = self.service.turbine
+        self.generator = self.service.generator
         return self
 
     async def stop(self) -> None:
-        await self.server.stop()
+        await self.service.stop()
 
     def node(self, name: str):
         return self.server.get_node(ua.NodeId(name, self.ns))
@@ -66,18 +59,13 @@ class Station:
         await self.node(name).write_value(ua.Variant(value, ua.VariantType.Double))
 
     async def apply_tick(self) -> None:
-        """Run one 15-minute tick in the order main.py uses."""
+        """Run one 15-minute tick, as the TickGen client delivers it."""
         self.tick_number += 1
-        tick = Tick(
+        await self.service.step(
             self.tick_number,
             START + timedelta(minutes=15 * self.tick_number),
-            timedelta(minutes=15),
+            15,
         )
-        # The components print one line each per tick.
-        with contextlib.redirect_stdout(io.StringIO()):
-            await self.turbine.apply_tick(tick)
-            await self.generator.apply_tick(tick)
-            await self.tank.apply_tick(tick)
 
 
 class StationTests(unittest.IsolatedAsyncioTestCase):

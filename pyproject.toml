@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["framework", "tickgen", "load/dl", "load/streetlights", "aggregator", "discovery", "meta_server", "energystorage"]
+members = ["framework", "tickgen", "load/dl", "load/streetlights", "aggregator", "discovery", "meta_server", "energystorage", "producer/gas-power-station"]
 
 [tool.uv.sources]
 aes-opcua = { workspace = true }

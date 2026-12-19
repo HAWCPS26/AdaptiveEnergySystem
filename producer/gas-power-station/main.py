@@ -1,81 +1,70 @@
-"""Gas power station - OPC UA model.
+"""Run the gas power station and follow TickGen."""
 
-Subscribes to TickGen and exposes the station and its components
-(see the `components` package) on an own OPC UA server.
-"""
+from __future__ import annotations
 
 import asyncio
+import logging
+import sys
+import time
 
-from asyncua import Server
+from aes_opcua import TickGenClient, run_service
 
-import components
-import tick_client
-from components.gas_connection import GasConnection
-from components.generator import Generator
-from components.tank import Tank
-from components.turbine import Turbine
-from config import StationConfig
+from config import ConfigurationError, StationConfig
+from server import GasPowerStation
 
-NAMESPACE_URI = "urn:AdaptiveEnergySystem"
-APPLICATION_URI = "urn:AdaptiveEnergySystem:GasPowerStation"
+logger = logging.getLogger("gas_power_station")
 
 
-async def register_at_lds(server: Server, lds_url: str | None) -> None:
-    """Register with the LDS; asyncua renews the registration every 30 seconds."""
-    while lds_url:
-        try:
-            await server.register_to_discovery(lds_url, period=30)
-        except Exception as error:
-            print(f"LDS is not available ({error}); retrying in 1 second")
-            await asyncio.sleep(1.0)
-        else:
-            print(f"Registered {APPLICATION_URI} with the LDS")
-            return
+def _configure_logging(log_level: str) -> None:
+    """Apply one log level to every gas power station logger."""
+    # Log wall-clock timestamps in UTC, with second precision.
+    logging.Formatter.converter = time.gmtime
+    logging.basicConfig(
+        level=log_level,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        datefmt="%Y-%m-%dT%H:%M:%S+00:00",
+    )
+    logging.getLogger("aes_opcua").setLevel(log_level)
+    # asyncua logs every address-space node at INFO; keep those out of the
+    # way and let the station's loggers provide the diagnostics.
+    logging.getLogger("asyncua").setLevel(logging.ERROR)
 
 
-async def main() -> None:
+async def _log_connection(connected: bool) -> None:
+    logger.info("TickGen %s", "connected" if connected else "disconnected")
+
+
+async def _run() -> None:
     config = StationConfig.from_env()
-    server = Server()
-    await server.init()
-    await server.set_application_uri(APPLICATION_URI)
-    server.set_server_name("Gas Power Station")
-    server.set_endpoint(config.endpoint_url())
-    server.socket_address = (config.host, config.port)
-    server.set_match_discovery_endpoint_url(False)
-    server.set_match_discovery_client_ip(False)
-    ns = await server.register_namespace(NAMESPACE_URI)
-    await components.build(server, ns, config)
+    _configure_logging(config.log_level)
+    station = GasPowerStation(config)
+    await station.setup()
+    await station.start_server()
+    # TickGen may start later or go away; the station keeps its state and
+    # the client connects again.
+    tick_client = TickGenClient(
+        lds_url=config.lds_url or "",
+        on_tick=station.step,
+        on_connection_change=_log_connection,
+        client_name="Gas Power Station TickGen Client",
+    )
+    tick_task = asyncio.create_task(tick_client.run(), name="tickgen-client")
 
-    async with server:
-        print(f"Gas power station listening on {config.host}:{config.port}")
-        registration = asyncio.create_task(register_at_lds(server, config.lds_url))
-        gas_connection = GasConnection(server, ns, config)
-        tank = Tank(server, ns, config)
-        turbine = Turbine(server, ns, config)
-        generator = Generator(server, ns, config, tank, turbine)
-        # TickGen may start later or go away; the station keeps its state and
-        # connects again, which also restarts the ticks if TickGen stopped.
-        while True:
-            try:
-                async for tick in tick_client.subscribe(
-                    config.tickgen_url, config.ticks_to_run
-                ):
-                    print(
-                        f"tick {tick.number}: {tick.simulation_time:%Y-%m-%d %H:%M} "
-                        f"until {tick.end:%H:%M} UTC"
-                    )
-                    # The generator reads the rate the turbine wrote in this tick;
-                    # the tank is emptied last, after the turbine decided on its level.
-                    await turbine.apply_tick(tick)
-                    await generator.apply_tick(tick)
-                    await tank.apply_tick(tick)
-            except ConnectionError as error:
-                print(
-                    f"TickGen is not available ({error}); "
-                    f"retrying in {config.retry_seconds} seconds"
-                )
-                await asyncio.sleep(config.retry_seconds)
+    try:
+        await run_service(station)
+    finally:
+        tick_task.cancel()
+        await asyncio.gather(tick_task, return_exceptions=True)
+
+
+def main() -> None:
+    """Run the service and exit cleanly on invalid environment settings."""
+    try:
+        asyncio.run(_run())
+    except ConfigurationError as error:
+        print(f"gas-power-station: configuration error: {error}", file=sys.stderr)
+        raise SystemExit(2) from None
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

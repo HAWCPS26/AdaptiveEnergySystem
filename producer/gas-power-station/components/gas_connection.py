@@ -1,5 +1,9 @@
 """Gas connection of the gas power station."""
 
+from __future__ import annotations
+
+import logging
+
 from asyncua import Server, ua
 from config import StationConfig
 
@@ -9,6 +13,8 @@ NAME = "GasConnection"
 OUTLET = f"GasPowerStation.{NAME}.Outlet"
 INFLOW = f"GasPowerStation.{NAME}.Inflow"
 SET_INFLOW = f"GasPowerStation.{NAME}.SetInflow"
+
+logger = logging.getLogger(f"gas_power_station.{NAME.lower()}")
 
 
 class GasConnection:
@@ -28,7 +34,7 @@ class GasConnection:
         if not 0 <= inflow_kw <= self._config.max_inflow_rate_kw:
             return methods.BAD_RANGE
         await self.inflow.write_value(ua.Variant(inflow_kw, ua.VariantType.Double))
-        print(f"Gas connection feeds {inflow_kw:.1f} kW")
+        logger.info("Gas connection feeds %.1f kW", inflow_kw)
         return methods.GOOD
 
 

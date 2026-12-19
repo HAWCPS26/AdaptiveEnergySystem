@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 from dataclasses import dataclass
 
-# Settings read from GAS_STATION_<NAME>; the TickGen URL keeps its shared variable.
+from aes_opcua import DEFAULT_LDS_URL, EndpointConfig
+
+from constants import DEFAULT_ENDPOINT_PATH
+
+
+# Simulation settings read from GAS_STATION_<NAME>.
 FLOAT_SETTINGS = (
-    "retry_seconds",
     "max_power_kw",
     "max_fill_level_kwh",
     "start_fill_level_kwh",
@@ -25,20 +30,19 @@ class ConfigurationError(ValueError):
 
 
 @dataclass(slots=True)
-class StationConfig:
-    """The station's fixed settings.
+class StationConfig(EndpointConfig):
+    """The station's endpoint and its fixed settings.
 
     Energy is given in kWh and power and flow rates in kW. The inflow is what
     the gas connection feeds into the tank, the outflow what the tank releases.
     """
 
-    host: str = "0.0.0.0"
-    port: int = 4841
-    discovery_url: str | None = None
-    lds_url: str | None = None
-    tickgen_url: str = "opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen"
-    ticks_to_run: int = 96
-    retry_seconds: float = 2.0
+    host: str = "127.0.0.1"
+    port: int = 4843
+    endpoint_path: str = DEFAULT_ENDPOINT_PATH
+    lds_url: str | None = DEFAULT_LDS_URL
+
+    log_level: str = "INFO"
     max_power_kw: float = 500_000.0
     max_fill_level_kwh: float = 4_000_000.0
     start_fill_level_kwh: float = 2_000_000.0
@@ -48,43 +52,42 @@ class StationConfig:
     max_inflow_rate_kw: float = 300_000.0
     max_outflow_rate_kw: float = 500_000.0
 
+    def __post_init__(self) -> None:
+        self.check()
+
     @classmethod
     def from_env(cls) -> StationConfig:
         """Load the station's settings from environment variables."""
+        # Start from the defaults; unset slots have no value of their own.
         config = cls()
         config.host = os.environ.get("GAS_STATION_HOST", config.host)
         config.port = _int_from_env("GAS_STATION_PORT", config.port)
-        config.discovery_url = os.environ.get("GAS_STATION_DISCOVERY_URL")
-        config.lds_url = os.environ.get("LDS_URL")
-        config.tickgen_url = os.environ.get("TICKGEN_URL", config.tickgen_url)
-        config.ticks_to_run = _int_from_env(
-            "GAS_STATION_TICKS_TO_RUN", config.ticks_to_run
+        config.endpoint_path = os.environ.get(
+            "GAS_STATION_ENDPOINT_PATH", config.endpoint_path
         )
+        if "GAS_STATION_DISCOVERY_URL" in os.environ:
+            config.discovery_url = os.environ["GAS_STATION_DISCOVERY_URL"]
+        config.lds_url = os.environ.get("LDS_URL", DEFAULT_LDS_URL)
+        config.log_level = os.environ.get("GAS_STATION_LOG_LEVEL", config.log_level)
         for name in FLOAT_SETTINGS:
             setting = f"GAS_STATION_{name.upper()}"
             setattr(config, name, _float_from_env(setting, getattr(config, name)))
         config.check()
         return config
 
-    def endpoint_url(self) -> str:
-        """The URL other containers use to reach the station."""
-        if self.discovery_url is not None:
-            return self.discovery_url
-        return f"opc.tcp://{self.host}:{self.port}/AdaptiveEnergySystem/GasPowerStation"
-
     def check(self) -> None:
         """Raise for settings the station cannot work with."""
-        if not 1 <= self.port <= 65535:
+        if not self.host:
+            raise ConfigurationError("GAS_STATION_HOST must not be empty")
+        if not self.endpoint_path.startswith("/"):
+            raise ConfigurationError("GAS_STATION_ENDPOINT_PATH must start with '/'")
+        if not isinstance(logging.getLevelName(self.log_level), int):
             raise ConfigurationError(
-                f"port must be between 1 and 65535, not {self.port}"
+                f"GAS_STATION_LOG_LEVEL is not a log level, not {self.log_level!r}"
             )
-        if self.ticks_to_run < 1:
+        if not 0 <= self.port <= 65535:
             raise ConfigurationError(
-                f"ticks_to_run must be greater than zero, not {self.ticks_to_run}"
-            )
-        if self.retry_seconds <= 0:
-            raise ConfigurationError(
-                f"retry_seconds must be greater than zero, not {self.retry_seconds}"
+                f"port must be between 0 and 65535, not {self.port}"
             )
         if self.max_power_kw <= 0 or self.max_fill_level_kwh <= 0:
             raise ConfigurationError(

@@ -14,6 +14,7 @@ members = [
     "aes-opcua",
     "deferrable-load",
     "energystorage",
+    "gas-power-station",
     "local-discovery-server",
     "meta-server",
     "power-aggregator",
@@ -313,6 +314,21 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/85/ac/f882fe3234606340c8729372da0fb98c634b97a560c9d375d9afea21496b/exceptiongroup-1.3.2.tar.gz", hash = "sha256:ca82e69f0cb535fbde934885744b67669a3efddd50fe7bc00d3398839fcaddec", size = 34687, upload-time = "2026-11-19T22:10:16.815Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/7d/0fb19ccdf794c448141461180d5992c50402f69f8515a801bfac7ad65f45/exceptiongroup-1.3.2-py3-none-any.whl", hash = "sha256:41c6a70dfec22050d3d8b43386b059a4dc0bca3f3d40a40971cb206fff1785af", size = 16854, upload-time = "2026-11-19T22:10:15.746Z" },
+]
+
+[[package]]
+name = "gas-power-station"
+version = "0.1.0"
+source = { virtual = "producer/gas-power-station" }
+dependencies = [
+    { name = "aes-opcua" },
+    { name = "asyncua" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aes-opcua", editable = "framework" },
+    { name = "asyncua", specifier = "==2.1.0" },
 ]
 
 [[package]]

@@ -4,6 +4,8 @@ A method node is created with the address space; its callback is linked
 once the component object exists.
 """
 
+from __future__ import annotations
+
 from asyncua import Node, ua
 
 

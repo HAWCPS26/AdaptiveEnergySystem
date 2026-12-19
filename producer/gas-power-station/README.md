@@ -12,8 +12,8 @@ which drives the generator. The components run in this order on every tick:
 | Step | Component | Behavior |
 |---|---|---|
 | 1 | Turbine | Turns at `TurningRateSetpoint` for a whole tick. If the tank holds less, the rate is lowered to what it holds; below the minimum rate the turbine stands still. |
-| 2 | Generator | `Power` = min(`MaxPowerKw` × rate / 100, `MaxOutflowRateKw`). `ExpectedPower` is the power of the next tick for the setpoint and the tank level after this tick. |
-| 3 | Tank | `FillLevel` = min(`MaxFillLevelKwh`, `FillLevel` + (`Inflow` − `Power`) × tick hours) |
+| 2 | Generator | `Power` = min(`GAS_STATION_MAX_POWER_KW` × rate / 100, `GAS_STATION_MAX_OUTFLOW_RATE_KW`). `ExpectedPower` is the power of the next tick for the setpoint and the tank level after this tick. |
+| 3 | Tank | `FillLevel` = min(`GAS_STATION_MAX_FILL_LEVEL_KWH`, `FillLevel` + (`Inflow` − `Power`) × tick hours) |
 
 A low tank therefore throttles the turbine only for that tick. Once the tank is
 refilled, the turbine returns to its setpoint without a new call.
@@ -38,21 +38,20 @@ station keeps its state in both cases.
 
 | Method | Accepted value |
 |---|---|
-| `SetTurningRate` | `0` (stop) or `MinTurningRatePercent` … `MaxTurningRatePercent` |
-| `SetInflow` | `0` … `MaxInflowRateKw` |
-| `SetFillLevel` | `0` … `MaxFillLevelKwh` |
+| `SetTurningRate` | `0` (stop) or `GAS_STATION_MIN_TURNING_RATE_PERCENT` … `GAS_STATION_MAX_TURNING_RATE_PERCENT` |
+| `SetInflow` | `0` … `GAS_STATION_MAX_INFLOW_RATE_KW` |
+| `SetFillLevel` | `0` … `GAS_STATION_MAX_FILL_LEVEL_KWH` |
 
 ## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GAS_STATION_HOST` | `0.0.0.0` | Bind address |
-| `GAS_STATION_PORT` | `4841` (`4843` in Docker Compose) | Server port |
-| `GAS_STATION_DISCOVERY_URL` | derived | Advertised endpoint: `opc.tcp://gas-power-station:4843/AdaptiveEnergySystem/GasPowerStation` |
-| `LDS_URL` | none | LDS to register with; no registration if unset |
-| `TICKGEN_URL` | `opc.tcp://127.0.0.1:4840/AdaptiveEnergySystem/TickGen` | TickGen endpoint |
-| `GAS_STATION_TICKS_TO_RUN` | `96` | Ticks used to start TickGen if it is not running |
-| `GAS_STATION_RETRY_SECONDS` | `2.0` | Wait before reconnecting to TickGen |
+| `GAS_STATION_HOST` | `127.0.0.1` | Bind address |
+| `GAS_STATION_PORT` | `4843` | Server port |
+| `GAS_STATION_ENDPOINT_PATH` | `/AdaptiveEnergySystem/GasPowerStation` | Endpoint path |
+| `GAS_STATION_DISCOVERY_URL` | derived | Advertised endpoint; `opc.tcp://gas-power-station:4843/AdaptiveEnergySystem/GasPowerStation` in Docker Compose |
+| `LDS_URL` | `opc.tcp://127.0.0.1:4845/AdaptiveEnergySystem/Discovery` | LDS to register with and to look up TickGen |
+| `GAS_STATION_LOG_LEVEL` | `INFO` | Log level of the station's loggers |
 | `GAS_STATION_MAX_POWER_KW` | `500000` | Generator output at 100 % |
 | `GAS_STATION_MAX_OUTFLOW_RATE_KW` | `500000` | Upper limit for `Power` |
 | `GAS_STATION_MAX_FILL_LEVEL_KWH` | `4000000` | Tank capacity |
@@ -64,13 +63,19 @@ station keeps its state in both cases.
 
 ## Running and checks
 
+The station is a member of the uv workspace and runs from the shared image:
+
 ```sh
 # From the repository root
 docker compose up --build gas-power-station
 
 # From this directory
-uv run tests/run.py
+uv run --locked --package gas-power-station main.py
+uv run --locked --package gas-power-station tests/run.py
 ```
 
-The station keeps its state while TickGen is unavailable and reconnects on
-its own.
+It is built on the shared `aes_opcua` framework: `OpcUaService` sets up the
+endpoint and the LDS registration, `TickGenClient` finds TickGen through the
+LDS. The station does not start TickGen; set `TICKGEN_START_TICKS` or start it
+yourself. It keeps its state while TickGen is unavailable and reconnects on
+its own. Invalid settings make the station exit with code 2.

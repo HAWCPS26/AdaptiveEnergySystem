@@ -1,7 +1,11 @@
 """Fuel tank of the gas power station."""
 
-from asyncua import Server, ua
+from __future__ import annotations
 
+import logging
+from datetime import datetime
+
+from asyncua import Server, ua
 from config import StationConfig
 
 from . import gas_connection, generator, methods
@@ -11,6 +15,8 @@ INLET = f"GasPowerStation.{NAME}.Inlet"
 OUTLET = f"GasPowerStation.{NAME}.Outlet"
 FILL_LEVEL = f"GasPowerStation.{NAME}.FillLevel"
 SET_FILL_LEVEL = f"GasPowerStation.{NAME}.SetFillLevel"
+
+logger = logging.getLogger(f"gas_power_station.{NAME.lower()}")
 
 
 class Tank:
@@ -25,21 +31,22 @@ class Tank:
             server.get_node(ua.NodeId(SET_FILL_LEVEL, ns)), self._set_fill_level
         )
 
-    async def apply_tick(self, tick) -> None:
+    async def apply_tick(self, simulation_time: datetime, hours: float) -> None:
         """Take in the inflow and lose what was produced; a full tank stays full."""
         inflow_kw = await self.inflow.read_value()
         power_kw = await self._power.read_value()
         fill_level_kwh = await self._fill_level.read_value()
         fill_level_kwh = min(
             self._config.max_fill_level_kwh,
-            fill_level_kwh + (inflow_kw - power_kw) * tick.hours,
+            fill_level_kwh + (inflow_kw - power_kw) * hours,
         )
         await self._fill_level.write_value(
             ua.Variant(fill_level_kwh, ua.VariantType.Double)
         )
-        print(
-            f"Tank holds {fill_level_kwh:.1f} kWh "
-            f"at {tick.simulation_time:%Y-%m-%d %H:%M} UTC (interval {tick.duration})"
+        logger.debug(
+            "Tank holds %.1f kWh at %s UTC",
+            fill_level_kwh,
+            simulation_time.strftime("%Y-%m-%d %H:%M"),
         )
 
     async def _set_fill_level(
@@ -53,7 +60,7 @@ class Tank:
         await self._fill_level.write_value(
             ua.Variant(fill_level_kwh, ua.VariantType.Double)
         )
-        print(f"Tank set to {fill_level_kwh:.1f} kWh")
+        logger.info("Tank set to %.1f kWh", fill_level_kwh)
         return methods.GOOD
 
 
